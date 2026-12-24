@@ -15,10 +15,12 @@ bool ss_addrs_translated();  // true when the active build needs VA translation 
 // Optional callback invoked once per unmapped EN VA when ss_addr() misses on a translated build.
 void ss_addrs_set_miss_logger(void (*fn)(uintptr_t en_va));
 
-// True when en_va has a known mapping for the active build (always true on EN).
+// True when en_va has a known mapping for the active build (always true on EN), without logging a miss.
 bool ss_addr_known(uintptr_t en_va);
 
 // Translate an English Steam build 385319 VA to the active executable's VA.
+// On EN this is an identity pass-through. On a translated build (RU/PL), returns 0 and logs once
+// if en_va is not mapped (or has a 0 slot in kAddrMap), so new EN-only features can opt out cleanly.
 uintptr_t ss_addr(uintptr_t en_va);
 
 // Compare a code signature from the EN build against the active executable at ss_addr(en_va) (or at an already-translated VA).

@@ -341,7 +341,9 @@ bool LookupActive(uintptr_t en_va, uintptr_t* out) {
   const AddrRow* it = std::lower_bound(kAddrMap, end, key,
                                        [](const AddrRow& a, uint32_t k) { return a.en < k; });
   if (it != end && it->en == key) {
-    *out = g_build == SsExeBuild::kSteamRu ? it->ru : it->pl;
+    const uint32_t mapped = g_build == SsExeBuild::kSteamRu ? it->ru : it->pl;
+    if (mapped == 0) return false;
+    *out = mapped;
     return true;
   }
   return false;
@@ -374,7 +376,7 @@ uintptr_t ss_addr(uintptr_t en_va) {
   uintptr_t mapped = 0;
   if (LookupActive(en_va, &mapped)) return mapped;
   if (ss_addrs_translated()) LogMissOnce(en_va);
-  return en_va;
+  return 0;
 }
 
 bool ss_sig_match_at(uintptr_t actual_va, const uint8_t* en_sig, size_t len) {
@@ -422,7 +424,9 @@ bool ss_sig_match_at(uintptr_t actual_va, const uint8_t* en_sig, size_t len) {
 }
 
 bool ss_sig_match(uintptr_t en_va, const uint8_t* en_sig, size_t len) {
-  return ss_sig_match_at(ss_addr(en_va), en_sig, len);
+  const uintptr_t actual = ss_addr(en_va);
+  if (!actual) return false;
+  return ss_sig_match_at(actual, en_sig, len);
 }
 
 // Exposed for test/addrstest.cpp
