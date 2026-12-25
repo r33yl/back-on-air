@@ -241,6 +241,8 @@ const KeyInfo kKeys[] = {
     {"vignette", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "VIGNETTE", "The darker corners of the picture."},
     {"screen_gradient", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "TOP GRADIENT", "The light band across the top of the picture."},
     {"lens_flare", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "LENS FLARES", "The flares from the sun and bright lights."},
+    {"tonemap", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "TONE MAPPING",
+     "How bright highlights (sky, sun, fire, headlights) roll off before clipping. Off while HDR is active."},
     // pipewarm.cpp registers these two only with DXVK and the record files
     {"pipeline_warmup", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "PRE-COMPILE",
      "Builds the track's graphics while it loads: no stutter in the first race. The first load of each track takes "
@@ -386,6 +388,10 @@ const ValueInfo kValues[] = {
     {"ao", "medium", nullptr, "Balanced half-resolution GTAO (3 directions). Good detail and cost."},
     {"ao", "high", nullptr, "Richer half-resolution GTAO (5 directions) with wider reach."},
     {"lod_smoothing", "high", nullptr, "Fades scenery in and out over a longer time instead of letting it pop."},
+    {"tonemap", "game", nullptr, "The game's original 2010 tone mapper."},
+    {"tonemap", "aces", nullptr, "ACES Filmic: higher contrast with warm, cinematic highlight roll-off."},
+    {"tonemap", "agx", nullptr, "AgX: modern filmic roll-off that keeps clean hues on fire, brake lights and bright skies."},
+    {"tonemap", "agx_punchy", nullptr, "AgX Punchy: the same clean highlights as AgX with more contrast and saturation."},
     {"save_backups", "0", "OFF", "No copies of your save are made."},
 };
 
