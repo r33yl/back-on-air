@@ -470,8 +470,6 @@ void Add(uintptr_t va, uintptr_t site, const char* name, bool is_int, Rule rule,
 // The tweak registration pushes the address (68 imm32) and stores the tweak handle at address + 4 once it has run:
 // the build is the known one and the game's static initialisers (after the protector unpacked the image) are done.
 bool Registered(uintptr_t va, uintptr_t site) {
-  va = ss_addr(va);
-  site = ss_addr(site);
   if (!Readable(site, 5) || !Readable(va, 8)) return false;
   const uint8_t* p = reinterpret_cast<const uint8_t*>(site);
   uint32_t imm;
@@ -788,7 +786,7 @@ DWORD WINAPI QualityWorker(LPVOID) {
   while (!ready) {
     ready = true;
     for (int i = 0; i < g_ntun && ready; ++i) ready = Registered(g_tun[i].va, g_tun[i].site);
-    if (ready && g_caps_off) ready = Registered(kNoVisibilityCaps, kNoVisibilityCapsSite);
+    if (ready && g_caps_off) ready = Registered(ss_addr(kNoVisibilityCaps), ss_addr(kNoVisibilityCapsSite));
     if (ready) break;
     if (GetTickCount() - t0 > 180000) {
       ss_log("[detail] the tweak registrations differ from the known build (or never ran): detail values left alone");
@@ -801,8 +799,8 @@ DWORD WINAPI QualityWorker(LPVOID) {
   if (g_ntun) ss_log("[detail] %d values watched in the game's data", g_ntun);
   if (props) {
     const DWORD p0 = GetTickCount();
-    while (!Registered(kPropForce, kPropForceSite) && GetTickCount() - p0 < 180000) Sleep(50);
-    if (Registered(kPropForce, kPropForceSite) && Readable(ss_addr(kPropDistance), sizeof kPropDistanceSig) &&
+    while (!Registered(ss_addr(kPropForce), ss_addr(kPropForceSite)) && GetTickCount() - p0 < 180000) Sleep(50);
+    if (Registered(ss_addr(kPropForce), ss_addr(kPropForceSite)) && Readable(ss_addr(kPropDistance), sizeof kPropDistanceSig) &&
         ss_sig_match(kPropDistance, kPropDistanceSig, sizeof kPropDistanceSig)) {
       g_props_factor = g_draw_distance;
       g_props = 1;
