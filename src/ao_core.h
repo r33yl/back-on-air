@@ -135,6 +135,11 @@ float3 ViewPos(float2 uv, float vz) {
                 vz);
 }
 
+float3 SafeNormalize(float3 v, float3 fallback) {
+  float lenSq = dot(v, v);
+  return lenSq > 1e-12 ? v * rsqrt(lenSq) : fallback;
+}
+
 float4 PackOut(float ao, float vz) {
   // Store 1/z (inverse linear depth): strictly linear in screen space on every flat plane (roads, walls, ceilings),
   // so the plane-aware bilateral blur has zero curvature error across grazing asphalt.
@@ -166,7 +171,7 @@ float4 main(float2 vp : VPOS) : COLOR {
   float zD = LinearZ(ReadDepth(uvD));
   float3 dX = abs(zR - zC) < abs(zL - zC) ? (ViewPos(uvR, zR) - P) : (P - ViewPos(uvL, zL));
   float3 dY = abs(zU - zC) < abs(zD - zC) ? (ViewPos(uvU, zU) - P) : (P - ViewPos(uvD, zD));
-  float3 N = normalize(cross(dY, dX));
+  float3 N = SafeNormalize(cross(dY, dX), V);
 
   // Small normal + view bias prevents self-occlusion acne on flat/grazing surfaces (asphalt roads).
   float3 Pbias = P + N * (zC * 0.0025 + 0.005);
@@ -240,7 +245,7 @@ float4 main(float2 vp : VPOS) : COLOR {
     // Project normal onto the slice plane defined by V and the screen-space slice direction.
     float3 sliceDir = float3(dir.x, -dir.y, 0.0);
     float3 orthoDir = sliceDir - dot(sliceDir, V) * V;
-    float3 tangent = normalize(orthoDir);
+    float3 tangent = SafeNormalize(orthoDir, float3(1.0, 0.0, 0.0));
     float3 axis = cross(V, tangent);
     float3 projN = N - axis * dot(N, axis);
     float projNLen = length(projN) + 1e-6;

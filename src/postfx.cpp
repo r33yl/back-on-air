@@ -1713,8 +1713,9 @@ bool ApplyAo(IDirect3DDevice9* d, IDirect3DTexture9* depth, IDirect3DSurface9* o
   const bool packed_z = g_r.ao_fmt != D3DFMT_G16R16F;
   const float enc_scale = packed_z ? 0.5f : 0.0f;   // A8R8G8B8 fallback maps invZ in [0..2] -> [0..1]
   const float dec_scale = packed_z ? 2.0f : 0.0f;
-  // Static spatial noise unless TAA is actively jittering (when TAA is on, gentle per-frame rotation converges cleanly).
-  const float phase = g_jit.on ? float(g_taa.seq & 7u) : 0.0f;
+  // Static spatial noise unless TAA actively jittered this frame (TaaJitterEnd already cleared g_jit.on,
+  // so check IsTaa + g_jit.patched / g_taa.jittered; gentle per-frame rotation converges cleanly under TAA).
+  const float phase = (IsTaa(g_aa) && (g_jit.patched || g_taa.jittered)) ? float(g_taa.seq & 7u) : 0.0f;
 
   // 1: Half-res GTAO
   const float c_gtao[20] = {
@@ -1912,6 +1913,8 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
       d->SetPixelShaderConstantF(1, dith, 1);
       Sampler(d, 0, !aa_done ? scene_in : aa_tex ? aa_tex : g_r.mid, true);
       Pass(d, f, g_r.quad_vs, g_r.cas_ps);
+    } else if (!aa_done && scene_in == g_r.ao_scene) {
+      d->StretchRect(ao_scene, nullptr, f, nullptr, D3DTEXF_NONE);
     }
     if (timed) {
       if (g_aa != AA_SMAA && !(IsTaa(g_aa) && aa_done)) GpuStamp(d, 1);  // no edge pass: "copy + edges" reads as the copy and the passes
