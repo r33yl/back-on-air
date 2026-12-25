@@ -13,11 +13,10 @@ namespace ss_colorgrade {
 enum Preset {
   kGame = 0,       // game's own per-track 3D LUT untouched
   kNeutral = 1,    // identity 3D LUT (removes the yellow/oversaturated track filter)
-  kNatural = 2,    // clean balanced look: no yellow cast, subtle S-curve contrast, slightly tamed saturation
-  kCool = 3,       // cooler daylight white balance
-  kCinematic = 4,  // deeper shadows with subtle cool/warm split-toning, clean highlights
-  kCustom = 5,     // neutral base + user sliders
-  kLutFile = 6,    // external .cube 3D LUT file (sliders locked)
+  kVivid = 2,      // bright, punchy warm daylight look
+  kCinematic = 3,  // deeper shadows with subtle cool/warm split-toning, clean highlights
+  kCustom = 4,     // neutral base + user sliders
+  kLutFile = 5,    // external .cube 3D LUT file (sliders locked)
 };
 
 struct Params {
@@ -56,8 +55,7 @@ inline int ParsePreset(const char* s) {
     return *a == 0 && *b == 0;
   };
   if (eq("neutral") || eq("off")) return kNeutral;
-  if (eq("natural")) return kNatural;
-  if (eq("cool")) return kCool;
+  if (eq("vivid")) return kVivid;
   if (eq("cinematic")) return kCinematic;
   if (eq("custom")) return kCustom;
   if (eq("lut") || eq("file")) return kLutFile;
@@ -67,8 +65,7 @@ inline int ParsePreset(const char* s) {
 inline const char* PresetName(int p) {
   switch (p) {
     case kNeutral: return "neutral";
-    case kNatural: return "natural";
-    case kCool: return "cool";
+    case kVivid: return "vivid";
     case kCinematic: return "cinematic";
     case kCustom: return "custom";
     case kLutFile: return "lut";
@@ -221,18 +218,13 @@ inline Params PresetParams(int preset) {
   Params p;
   p.preset = preset;
   switch (preset) {
-    case kNatural:
-      p.contrast = 105;
-      p.highlights = -5;
-      p.saturation = 95;
+    case kVivid:
+      p.exposure = 20;
+      p.highlights = 5;
+      p.gamma = 95;
+      p.saturation = 105;
       p.vibrance = 10;
-      p.temperature = -10;
-      break;
-    case kCool:
-      p.contrast = 105;
-      p.saturation = 95;
-      p.vibrance = 5;
-      p.temperature = -20;
+      p.temperature = 10;
       p.tint = -5;
       break;
     case kCinematic:

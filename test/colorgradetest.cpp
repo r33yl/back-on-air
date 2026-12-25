@@ -13,11 +13,14 @@ int main() {
   // 1. Preset parsing round-trip.
   assert(ParsePreset("game") == kGame);
   assert(ParsePreset("neutral") == kNeutral);
-  assert(ParsePreset("NATURAL") == kNatural);
-  assert(ParsePreset("cool") == kCool);
+  assert(ParsePreset("VIVID") == kVivid);
   assert(ParsePreset("cinematic") == kCinematic);
   assert(ParsePreset("custom") == kCustom);
   assert(ParsePreset("lut") == kLutFile);
+
+  const Params vp = PresetParams(kVivid);
+  assert(vp.exposure == 20 && vp.contrast == 100 && vp.highlights == 5 && vp.shadows == 0 && vp.gamma == 95 &&
+         vp.saturation == 105 && vp.vibrance == 10 && vp.temperature == 10 && vp.tint == -5);
 
   // 2. Neutral preset produces exact 1024x32 identity strip (row y = G, col z*32 + x = B slice, R).
   Params p;
@@ -86,7 +89,7 @@ int main() {
   assert((r1 - g1) > (0.60f - 0.45f) + 0.04f);
 
   // 5. All built-in presets produce valid finite ARGB values across all 32768 entries.
-  for (int preset : {kNeutral, kNatural, kCool, kCinematic, kCustom}) {
+  for (int preset : {kNeutral, kVivid, kCinematic, kCustom}) {
     Params pp;
     pp.preset = preset;
     BuildColorStrip1024x32(pp, nullptr, strip.data());
