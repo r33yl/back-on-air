@@ -1344,6 +1344,7 @@ void Layout(float W, float H) {
     prompts = action ? "A  OPEN      B  CLOSE      LB/RB  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      B  CLOSE      LB/RB  PAGE";
   else
     prompts = action ? "ENTER  OPEN      ESC  CLOSE      Q/E  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      ESC  CLOSE      Q/E  PAGE";
+  prompts += ss_aspect_hud_hidden() ? "      F8  SHOW HUD" : "      F8  HIDE HUD";
   AddText(g_gfx.small, prompts, x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_LEFT, kGrey);
 }
 
@@ -1656,6 +1657,13 @@ void ss_menu_present(void* device) {
   if (g_enabled != 1 && !ss_menu_wanted()) return;
   ss_game_keyboard_hook();
   TestCalibration(device);
+  {
+    static bool f8_prev = false;
+    const bool f8 = KeyHeld(VK_F8) && GameInFront();
+    const bool f8_edge = f8 && !f8_prev;
+    f8_prev = f8;
+    if (f8_edge && !g_cal) ss_aspect_hud_toggle();
+  }
   if (!g_open) {
     if (g_latch && !AnythingHeld()) g_latch = false;
     if (g_failed) return;
