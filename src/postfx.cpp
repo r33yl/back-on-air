@@ -87,7 +87,7 @@ constexpr uintptr_t kBeginDisplaySlot = kGfxRendererVt + 5 * 4;  // 0xBC93F0
 constexpr uint32_t kBeginDisplay = 0x535080;
 constexpr uintptr_t kSubmitMaskSlot = kGfxRendererVt + 26 * 4;   // BeginSubmitMask, checked as a second witness
 constexpr uint32_t kSubmitMask = 0x534630;
-constexpr int kResetSlot = 16, kSetDepthSlot = 39, kEndSceneSlot = 42;
+constexpr int kResetSlot = 16, kSetDepthSlot = 39, kEndSceneSlot = 42, kDrawIndexedSlot = 82;
 // TAA: the viewport manager's cameras (aspect.cpp has the layout): V at +0xD8, P at +0x158, VP = V * P at +0x198
 // (row-major, row vectors, left-handed: P[2][3] = 1, so P[2][0] and P[2][1] move the picture in NDC; 0x50AAF0 leaves
 // them 0), 0x50C250 publishes the three to their shader parameters.
@@ -2036,9 +2036,107 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) EndSceneHook(IDirect3D
   return g_end_scene(d);
 }
 
+using DrawIndexedFn = HRESULT(__attribute__((stdcall)) *)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
+DrawIndexedFn g_draw_indexed = nullptr;
+
+// Identifies the game's colour-grade pixel shader (by its CTAB sampler "color_cube_color_cube_texture", resolving
+// deband.cpp's dither variant if active) so GTAO runs right after the colour grade and before the car's 3D HUD cards
+// (position digits and power bar) even in SDR when hdr.cpp's split does not run.
+struct GradeEntry {
+  IDirect3DPixelShader9* ps = nullptr;
+  bool is_grade = false;
+};
+constexpr int kGradeCache = 64;
+GradeEntry g_grade_cache[kGradeCache];
+int g_grade_cache_n = 0;
+unsigned long g_grade_map_gen = 0;
+
+void ClearGradeCache() {
+  for (GradeEntry& e : g_grade_cache) e = {};
+  g_grade_cache_n = 0;
+}
+
+bool HasGradeSampler(const std::vector<uint32_t>& code) {
+  constexpr uint32_t kCtab = 0x42415443;  // 'CTAB'
+  for (size_t i = 1; i < code.size();) {
+    const uint32_t op = code[i];
+    if (op == 0x0000FFFF) break;
+    if ((op & 0xFFFF) != 0xFFFE) break;
+    const size_t words = (op >> 16) & 0x7FFF;
+    if (words >= 8 && i + 1 + words <= code.size() && code[i + 1] == kCtab) {
+      const uint8_t* t = reinterpret_cast<const uint8_t*>(&code[i + 2]);
+      const size_t size = (words - 1) * 4;
+      uint32_t count = 0, info = 0;
+      memcpy(&count, t + 12, 4);
+      memcpy(&info, t + 16, 4);
+      for (uint32_t k = 0; k < count && info + (k + 1) * 20 <= size; ++k) {
+        uint32_t name = 0;
+        memcpy(&name, t + info + k * 20, 4);
+        if (name >= size || !memchr(t + name, 0, size - name)) continue;
+        if (!strcmp(reinterpret_cast<const char*>(t + name), "color_cube_color_cube_texture")) return true;
+      }
+      return false;
+    }
+    i += 1 + words;
+  }
+  return false;
+}
+
+bool IsGradeShader(IDirect3DPixelShader9* ps) {
+  if (!ps) return false;
+  const unsigned long gen = ss_shader_map_gen;
+  if (gen != g_grade_map_gen) {
+    ClearGradeCache();
+    g_grade_map_gen = gen;
+  }
+  for (int i = 0; i < g_grade_cache_n; ++i)
+    if (g_grade_cache[i].ps == ps) return g_grade_cache[i].is_grade;
+  IDirect3DPixelShader9* orig = static_cast<IDirect3DPixelShader9*>(ss_deband_original(ps));
+  bool is_grade = false;
+  UINT bytes = 0;
+  if (orig && SUCCEEDED(orig->GetFunction(nullptr, &bytes)) && bytes >= 8 && bytes <= 131072 && (bytes & 3) == 0) {
+    std::vector<uint32_t> code(bytes / 4);
+    if (SUCCEEDED(orig->GetFunction(code.data(), &bytes))) is_grade = HasGradeSampler(code);
+  }
+  const int slot = g_grade_cache_n < kGradeCache ? g_grade_cache_n++ : (kGradeCache - 1);
+  g_grade_cache[slot] = {ps, is_grade};
+  return is_grade;
+}
+
+HRESULT __attribute__((stdcall, force_align_arg_pointer)) DrawIndexedHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minv, UINT numv, UINT start, UINT prims) {
+  if (g_ao == ss_ao::AO_OFF || g_frame_done || prims != 2 || ss_own_drawing != 0 || d != GameDevice())
+    return g_draw_indexed(d, t, base, minv, numv, start, prims);
+  IDirect3DSurface9* f = nullptr;
+  bool split = false;
+  IDirect3DPixelShader9* ps = nullptr;
+  if (SUCCEEDED(d->GetPixelShader(&ps)) && ps) {
+    if (IsGradeShader(ps)) {
+      IDirect3DSurface9* rt = nullptr;
+      if (SUCCEEDED(d->GetRenderTarget(0, &rt)) && rt) {
+        f = FinalSurface();
+        split = f && rt == f;
+        rt->Release();
+      }
+    }
+    ps->Release();
+  }
+  const HRESULT hr = g_draw_indexed(d, t, base, minv, numv, start, prims);
+  if (split && SUCCEEDED(hr) && !g_frame_done) {
+    g_frame_done = true;
+    if (Apply(d, f)) {
+      ++g_n.under_ui;
+      if (!g_n.said_under_ui) ss_log("[postfx] first frame filtered under the UI (right after the colour grade, before the car's HUD cards)");
+      g_n.said_under_ui = true;
+    }
+    if (g_hdr) ss_hdr_scene(d, f);
+  }
+  return hr;
+}
+
 HRESULT __attribute__((stdcall, force_align_arg_pointer)) ResetHook(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* pp) {
   if (d == g_r.dev) ReleaseDefaultPool();  // default-pool objects and state blocks must be gone before a Reset
   ForgetDepth();
+  ClearGradeCache();
   if (g_hdr) ss_hdr_before_reset(d);
   return g_reset(d, pp);
 }
@@ -2111,6 +2209,19 @@ bool HookDevice() {
     if (!put(&vt[kSetVsConstSlot], vc, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(g_set_vs_const)))) {
       g_set_vs_const = nullptr;
       ss_log("[postfx] cannot write SetVertexShaderConstantF's slot (error %lu); TAA resolves without jitter", GetLastError());
+    }
+  }
+  // DrawIndexedPrimitive, so GTAO splits right after the colour grade (before the car's 3D HUD cards) even in SDR.
+  if (Readable(reinterpret_cast<uintptr_t>(vt), (kDrawIndexedSlot + 1) * 4)) {
+    const uint32_t di = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&DrawIndexedHook));
+    static uint32_t* di_vt = nullptr;
+    if (vt != di_vt && vt[kDrawIndexedSlot] != di) {
+      g_draw_indexed = reinterpret_cast<DrawIndexedFn>(vt[kDrawIndexedSlot]);
+      di_vt = vt;
+    }
+    if (!put(&vt[kDrawIndexedSlot], di, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(g_draw_indexed)))) {
+      g_draw_indexed = nullptr;
+      ss_log("[postfx] cannot write DrawIndexedPrimitive's slot (error %lu); GTAO splits at BeginDisplay", GetLastError());
     }
   }
   if (g_hooked_vt) ss_log("[postfx] the device's vtable changed (%p -> %p): hooked again", g_hooked_vt, vt);
