@@ -88,7 +88,11 @@ int main() {
   assert(ss_addr(0x00435060) == 0);  // deduplicated
   const uint8_t dummy_sig[] = {0x55, 0x8B, 0xEC};
   assert(!ss_sig_match(0x00435060, dummy_sig, sizeof dummy_sig));
+  assert(!ss_sig_match_at(0, dummy_sig, sizeof dummy_sig));
   assert(g_misses == 1 && g_last_miss == 0x00435060);
+  // Cap at 32 unique misses so repeated misses cannot spam the log.
+  for (uintptr_t k = 0; k < 40; ++k) assert(ss_addr(0x00401001 + k) == 0);
+  assert(g_misses == 32);
   ss_addrs_set_miss_logger(nullptr);
 
   // 7. Reset back to EN.

@@ -3,20 +3,28 @@
 #include "addrs.h"
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 
 namespace {
 
 SsExeBuild g_build = SsExeBuild::kSteamEn;
+std::mutex g_miss_mu;
 void (*g_miss_logger)(uintptr_t en_va) = nullptr;
 uintptr_t g_missed[32] = {};
 size_t g_missed_n = 0;
 
 void LogMissOnce(uintptr_t en_va) {
-  if (!g_miss_logger) return;
-  for (size_t i = 0; i < g_missed_n; ++i)
-    if (g_missed[i] == en_va) return;
-  if (g_missed_n < sizeof(g_missed) / sizeof(g_missed[0])) g_missed[g_missed_n++] = en_va;
-  g_miss_logger(en_va);
+  void (*logger)(uintptr_t) = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_miss_mu);
+    if (!g_miss_logger) return;
+    for (size_t i = 0; i < g_missed_n; ++i)
+      if (g_missed[i] == en_va) return;
+    if (g_missed_n >= sizeof(g_missed) / sizeof(g_missed[0])) return;
+    g_missed[g_missed_n++] = en_va;
+    logger = g_miss_logger;
+  }
+  logger(en_va);
 }
 
 struct AddrRow {
@@ -358,11 +366,13 @@ uint32_t ReadU32(const uint8_t* p) {
 }  // namespace
 
 void ss_addrs_set_build(SsExeBuild build) {
+  std::lock_guard<std::mutex> lock(g_miss_mu);
   g_build = build;
   g_missed_n = 0;
 }
 bool ss_addrs_translated() { return g_build != SsExeBuild::kSteamEn && g_build != SsExeBuild::kUnknown; }
 void ss_addrs_set_miss_logger(void (*fn)(uintptr_t en_va)) {
+  std::lock_guard<std::mutex> lock(g_miss_mu);
   g_miss_logger = fn;
   g_missed_n = 0;
 }
@@ -380,6 +390,7 @@ uintptr_t ss_addr(uintptr_t en_va) {
 }
 
 bool ss_sig_match_at(uintptr_t actual_va, const uint8_t* en_sig, size_t len) {
+  if (!actual_va || !en_sig) return false;
   const auto* actual = reinterpret_cast<const uint8_t*>(actual_va);
   if (!ss_addrs_translated()) return std::memcmp(actual, en_sig, len) == 0;
 
