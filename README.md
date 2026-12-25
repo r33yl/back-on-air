@@ -233,7 +233,7 @@ Live 3D LUT colour grading (COLOR page of PC SETTINGS). Replaces the game's 1024
 
 | Key | Default | What it does |
 |---|---|---|
-| `color_grade` | `game` | Preset: `game` (original per-track filter), `neutral` (removes the yellow/oversaturated filter), `natural`, `cool`, `cinematic`, `custom` (unlocks the sliders below), or `lut` (when `color_lut` is set). |
+| `color_grade` | `game` | Preset: `game` (original per-track filter), `neutral` (removes the yellow/oversaturated filter), `vivid`, `cinematic`, `custom` (unlocks the sliders below), or `lut` (when `color_lut` is set). |
 | `color_exposure` | `0` | Overall exposure (-50 to +50, i.e. ±1 EV) when `color_grade = custom`. |
 | `color_contrast` | `100` | Contrast in percent (50-150) when `color_grade = custom`. |
 | `color_highlights` | `0` | Bright highlights (-50 to +50) when `color_grade = custom`. |

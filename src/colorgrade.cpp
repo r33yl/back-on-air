@@ -1,6 +1,6 @@
 // Colour grading presets, custom sliders, and .cube 3D LUT replacement for the game's colour grade pass.
 //
-//   color_grade       = game | neutral | natural | cool | cinematic | custom | lut  (game)   SS_COLOR_GRADE
+//   color_grade       = game | neutral | vivid | cinematic | custom | lut  (game)   SS_COLOR_GRADE
 //   color_exposure    = -50..50                                                     (0)      SS_COLOR_EXPOSURE
 //   color_contrast    = 50..150                                                     (100)    SS_COLOR_CONTRAST
 //   color_highlights  = -50..50                                                     (0)      SS_COLOR_HIGHLIGHTS
@@ -479,8 +479,7 @@ MenuRegistrar g_rows[] = {
     MenuRegistrar(MenuChoiceRow("color_grade", "COLOR GRADING", MENU_PAGE_COLOR, MENU_LIVE, "game",
                                 {{"game", "GAME"},
                                  {"neutral", "NEUTRAL"},
-                                 {"natural", "NATURAL"},
-                                 {"cool", "COOL"},
+                                 {"vivid", "VIVID"},
                                  {"cinematic", "CINEMATIC"},
                                  {"custom", "CUSTOM"}},
                                 Apply)),
@@ -505,8 +504,7 @@ void ss_colorgrade_start() {
     ss_menu_register(MenuChoiceRow("color_grade", "COLOR GRADING", MENU_PAGE_COLOR, MENU_LIVE, "game",
                                    {{"game", "GAME"},
                                     {"neutral", "NEUTRAL"},
-                                    {"natural", "NATURAL"},
-                                    {"cool", "COOL"},
+                                    {"vivid", "VIVID"},
                                     {"cinematic", "CINEMATIC"},
                                     {"custom", "CUSTOM"},
                                     {"lut", "LUT FILE"}},
