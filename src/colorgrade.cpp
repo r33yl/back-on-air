@@ -68,6 +68,7 @@ std::unordered_map<IDirect3DPixelShader9*, bool> g_non_grade_set;
 
 volatile LONG g_started = 0;
 volatile LONG g_hooked = 0;
+volatile LONG g_failed = 0;
 volatile LONG g_lut_dirty = 1;
 volatile LONG g_preset = ss_colorgrade::kGame;
 volatile LONG g_exposure = 0;
@@ -209,7 +210,10 @@ bool EnsureLutTex(IDirect3DDevice9* d, IDirect3DBaseTexture9* orig) {
   ss_colorgrade::BuildColorStrip1024x32(p, g_has_custom_lut ? &g_custom_lut : nullptr, strip);
 
   D3DLOCKED_RECT lr{};
-  if (FAILED(g_lut_tex->LockRect(0, &lr, nullptr, 0))) return false;
+  if (FAILED(g_lut_tex->LockRect(0, &lr, nullptr, 0))) {
+    InterlockedExchange(&g_lut_dirty, 1);  // retry next frame (e.g. after lost device)
+    return false;
+  }
   auto* dst = static_cast<uint8_t*>(lr.pBits);
   for (int y = 0; y < 32; ++y) {
     memcpy(dst + y * lr.Pitch, &strip[y * 1024], 1024 * sizeof(uint32_t));
@@ -324,6 +328,11 @@ bool Readable(uintptr_t p, size_t n) {
 }
 
 bool HookDevice() {
+  if (GetModuleHandleA(nullptr) != reinterpret_cast<HMODULE>(0x400000)) {
+    g_failed = 1;
+    ss_log("[colorgrade] unexpected image base; colour grading left to the game");
+    return true;
+  }
   if (!Readable(kRenderer, 4)) return false;
   const uintptr_t r = *reinterpret_cast<const volatile uint32_t*>(kRenderer);
   if (!r || !Readable(r + kRendererDevice, 4)) return false;
@@ -335,6 +344,7 @@ bool HookDevice() {
   if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                           reinterpret_cast<const char*>(vt[kDrawIndexedSlot]), &owner) ||
       !owner || owner == GetModuleHandleA(nullptr)) {
+    g_failed = 1;
     ss_log("[colorgrade] device vtable is not in a d3d9 module; colour grading left to the game");
     return true;
   }
@@ -353,9 +363,12 @@ bool HookDevice() {
                   hook(kDrawUpSlot, reinterpret_cast<void*>(&DrawUpHook), &g_draw_up) &&
                   hook(kDrawIndexedUpSlot, reinterpret_cast<void*>(&DrawIndexedUpHook), &g_draw_indexed_up);
   g_hooked = ok ? 1 : 0;
+  if (!ok) {
+    g_failed = 1;
+    g_dev = nullptr;
+  }
   ss_log("[colorgrade] device %p, vtable %p: SetPixelShader and Draw hooks %s", reinterpret_cast<void*>(dev), vt,
          ok ? "installed" : "FAILED");
-  if (!ok) g_dev = nullptr;
   return true;
 }
 
@@ -368,7 +381,7 @@ DWORD WINAPI Worker(LPVOID) {
 // ------------------------------------------------------------------------------------------- live menu
 
 bool Apply(const char* key, const char* value) {
-  if (!g_hooked) return false;
+  if (g_failed) return false;
   const std::string v = value ? value : "";
   if (!strcmp(key, "color_grade")) {
     g_preset = ss_colorgrade::ParsePreset(v.c_str());

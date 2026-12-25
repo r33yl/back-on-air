@@ -17,7 +17,7 @@ enum Preset {
   kCool = 3,       // cooler daylight white balance
   kCinematic = 4,  // deeper shadows with subtle cool/warm split-toning, clean highlights
   kCustom = 5,     // neutral base + user sliders
-  kLutFile = 6,    // external .cube 3D LUT file + optional user sliders
+  kLutFile = 6,    // external .cube 3D LUT file (sliders locked)
 };
 
 struct Params {
@@ -118,8 +118,9 @@ inline bool ParseCubeLut(const char* text, size_t len, Lut3D* out) {
       char* cur = buf;
       for (int k = 0; k < 3; ++k) {
         char* nxt = nullptr;
-        dst[k] = std::strtof(cur, &nxt);
-        if (nxt == cur) break;
+        const float v = std::strtof(cur, &nxt);
+        if (nxt == cur || !std::isfinite(v)) return false;
+        dst[k] = v;
         cur = nxt;
       }
       p = line_end;
@@ -140,7 +141,7 @@ inline bool ParseCubeLut(const char* text, size_t len, Lut3D* out) {
     for (int k = 0; k < 3; ++k) {
       char* nxt = nullptr;
       vals[k] = std::strtof(cur, &nxt);
-      if (nxt == cur) {
+      if (nxt == cur || !std::isfinite(vals[k])) {
         ok = false;
         break;
       }

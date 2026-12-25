@@ -116,6 +116,14 @@ int main() {
   assert(std::fabs(g - 0.25f) < 1e-4f);
   assert(std::fabs(b - 1.0f) < 1e-4f);
 
+  // 7. Malformed .cube files (NaN values, bad domain) are rejected.
+  const char* nan_cube =
+      "LUT_3D_SIZE 2\n"
+      "0.0 0.0 0.0\n0.0 0.0 1.0\n0.0 1.0 0.0\n0.0 1.0 1.0\n"
+      "1.0 0.0 0.0\n1.0 0.0 1.0\n1.0 1.0 0.0\nNaN 1.0 1.0\n";
+  Lut3D bad_lut;
+  assert(!ParseCubeLut(nan_cube, std::strlen(nan_cube), &bad_lut));
+
   std::printf("colorgradetest: all passed\n");
   return 0;
 }

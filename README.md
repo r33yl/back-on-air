@@ -143,7 +143,7 @@ Options screen. Up / down selects a row, left / right changes it, A / Enter star
 LB / RB or Q / E turn the page. A line under the rows says what the selected row does.
 
 Every change goes into `splitsecond.conf` at once. A row marked RESTART takes effect the next time you start the
-game. The pages are DISPLAY, HDR (only on an HDR screen), GRAPHICS, AUDIO, CONTROLLER, GAME and ADVANCED.
+game. The pages are DISPLAY, HDR (only on an HDR screen), GRAPHICS, COLOR, AUDIO, CONTROLLER, GAME and ADVANCED.
 
 ![PC SETTINGS, the DISPLAY page, open during a race](docs/images/settings-display.png)
 
