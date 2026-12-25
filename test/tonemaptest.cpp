@@ -135,6 +135,14 @@ void TestRejectsExtraSampler() {
   Check(!tonemap::ParseLayout(sh.data(), sh.size(), &lay), "rejects shader with unknown extra sampler");
 }
 
+void TestRejectsMalformedCtab() {
+  // CTAB with an overflowing info offset (0xFFFFFFF0) must not wrap 32-bit arithmetic or read out of bounds.
+  std::vector<uint32_t> sh = {tonemap::kPs30, tonemap::kComment | (8u << 16), tonemap::kCtab,
+                              28u, 0u, 0u, 1u, 0xFFFFFFF0u, 0u, 0u, tonemap::kEnd};
+  tonemap::Layout lay;
+  Check(!tonemap::ParseLayout(sh.data(), sh.size(), &lay), "rejects CTAB with overflowing info offset");
+}
+
 }  // namespace
 
 int main() {
@@ -142,6 +150,7 @@ int main() {
   TestFilmicLayoutAndSource();
   TestReinhardAndEncodedDetection();
   TestRejectsExtraSampler();
+  TestRejectsMalformedCtab();
   if (g_fail) {
     std::fprintf(stderr, "tonemaptest: %d failures\n", g_fail);
     return 1;

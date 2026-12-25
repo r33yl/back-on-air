@@ -35,7 +35,7 @@ constexpr size_t kNonTmCap = 512;
 
 volatile LONG g_mode = tonemap::kGame;
 volatile LONG g_started = 0;
-IDirect3DDevice9* g_dev = nullptr;
+IDirect3DDevice9* volatile g_dev = nullptr;
 using SetPixelShaderFn = HRESULT(__stdcall*)(IDirect3DDevice9*, IDirect3DPixelShader9*);
 using CreatePixelShaderFn = HRESULT(__stdcall*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 SetPixelShaderFn g_set_ps = nullptr;
@@ -84,7 +84,7 @@ void RememberNonTm(IDirect3DPixelShader9* ps) {
 std::vector<uint32_t> Code(IDirect3DPixelShader9* ps) {
   std::vector<uint32_t> code;
   UINT size = 0;
-  if (SUCCEEDED(ps->GetFunction(nullptr, &size)) && size >= 8 && size < (1u << 20)) {
+  if (SUCCEEDED(ps->GetFunction(nullptr, &size)) && size >= 8 && size < (1u << 20) && (size & 3u) == 0) {
     code.resize(size / 4);
     if (FAILED(ps->GetFunction(code.data(), &size))) code.clear();
   }
@@ -219,12 +219,13 @@ bool HookDevice() {
   }
   g_create_ps = reinterpret_cast<CreatePixelShaderFn>(vt[kCreatePixelShaderSlot]);
   g_set_ps = reinterpret_cast<SetPixelShaderFn>(vt[kSetPixelShaderSlot]);
-  g_dev = reinterpret_cast<IDirect3DDevice9*>(dev);
   uintptr_t prev = 0;
   const bool ok = ss_write_word(&vt[kSetPixelShaderSlot], reinterpret_cast<uintptr_t>(&SetPixelShaderHook), &prev);
-  if (ok && prev) g_set_ps = reinterpret_cast<SetPixelShaderFn>(prev);
+  if (ok) {
+    if (prev) g_set_ps = reinterpret_cast<SetPixelShaderFn>(prev);
+    InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&g_dev), reinterpret_cast<void*>(dev));
+  }
   ss_log("[tonemap] device %p, vtable %p: SetPixelShader %s", reinterpret_cast<void*>(dev), vt, ok ? "hooked" : "NOT hooked (error)");
-  if (!ok) g_dev = nullptr;
   return true;
 }
 
@@ -250,6 +251,10 @@ MenuRegistrar g_row(MenuChoiceRow("tonemap", "TONE MAPPING", MENU_PAGE_GRAPHICS,
 void ss_tonemap_start() {
   if (InterlockedExchange(&g_started, 1)) return;
   if (!ss_conf_present() && !getenv("SS_TONEMAP")) return;
+  if (GetModuleHandleA(nullptr) != reinterpret_cast<HMODULE>(0x400000)) {
+    ss_log("[tonemap] unexpected image base; tone mapping stays as the game draws it");
+    return;
+  }
   const char* e = getenv("SS_TONEMAP");
   const tonemap::Mode m = tonemap::ParseMode(e ? std::string(e) : ss_conf("tonemap"));
   InterlockedExchange(&g_mode, static_cast<LONG>(m));

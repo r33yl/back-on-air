@@ -99,7 +99,9 @@ inline bool ParseLayout(const uint32_t* code, size_t n, Layout* out) {
       uint32_t count = 0, info = 0;
       std::memcpy(&count, t + 12, 4);
       std::memcpy(&info, t + 16, 4);
-      for (uint32_t k = 0; k < count && info + (k + 1) * 20 <= size; ++k) {
+      if (info > size) break;
+      const size_t max_entries = (size - info) / 20;
+      for (size_t k = 0; k < count && k < max_entries; ++k) {
         const uint8_t* e = t + info + k * 20;
         uint32_t name = 0;
         uint16_t reg_set = 0, reg_idx = 0;
