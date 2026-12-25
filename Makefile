@@ -14,7 +14,7 @@ dist: build/dinput8.dll
 installtest:
 	sh tools/dist/test-install.sh build/installtest/sh
 	sh tools/dist/test-install-ps1.sh build/installtest/ps1
-.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest
+.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest aotest
 clean:
 	rm -rf build
 glyphtest: build/glyphtest
@@ -74,3 +74,8 @@ addrstest: build/addrstest
 build/addrstest: test/addrstest.cpp src/addrs.cpp src/addrs.h
 	mkdir -p build
 	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/addrstest.cpp src/addrs.cpp
+aotest: build/aotest
+	./build/aotest
+build/aotest: test/aotest.cpp src/ao_core.h
+	mkdir -p build
+	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/aotest.cpp
