@@ -49,7 +49,7 @@ inline bool HudCardName(const char* url) {
   return false;
 }
 
-// Race HUD movies hidden by the F8 toggle (aspect.cpp).
+// Race HUD movies hidden by the F5 toggle (aspect.cpp).
 inline bool HideHudName(const char* url) { return SplitHudName(url) || HudCardName(url); }
 
 struct Rect {
