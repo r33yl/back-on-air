@@ -215,7 +215,6 @@ struct State {
     fov_scale = 1.0f;
     target_fov_scale = 1.0f;
     active = true;
-    input_mode = kInputCamera;
   }
 
   void EnterFromView(const float V[16]) {
@@ -227,7 +226,6 @@ struct State {
     fov_scale = 1.0f;
     target_fov_scale = 1.0f;
     active = true;
-    input_mode = kInputCamera;
   }
 
   void CycleInputMode() { input_mode = (input_mode + 1) % kInputModeCount; }
@@ -235,8 +233,6 @@ struct State {
 
   void Exit() {
     active = false;
-    paused = false;
-    time_step = 0;
     vel = {};
     fov_scale = 1.0f;
     target_fov_scale = 1.0f;

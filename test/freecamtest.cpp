@@ -149,6 +149,18 @@ int main() {
     CHECK(s.input_mode == kInputCarLocked, "third mode CAR (LOCKED)");
     s.CycleInputMode();
     CHECK(s.input_mode == kInputCamera, "wrap back to CAMERA");
+
+    // Pause, time scale, and input mode persist across Exit/Enter, while inactive runs live at 1x.
+    s.CycleInputMode();  // CAR + CAM
+    s.Exit();
+    CHECK(!s.EffectivePaused(false), "unpaused while inactive");
+    CHECK(Near(s.EffectiveTimeScale(false), 1.0f), "1x while inactive");
+    float V[16];
+    BuildMatrices({0, 0, 0}, 0, 0, 0, V, nullptr);
+    s.EnterFromView(V);
+    CHECK(s.EffectivePaused(false), "pause restored on re-enter");
+    CHECK(Near(s.EffectiveTimeScale(false), 0.05f), "time scale restored on re-enter");
+    CHECK(s.input_mode == kInputCarAndCam, "input mode restored on re-enter");
   }
 
   if (g_fail) {

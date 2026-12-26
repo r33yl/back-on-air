@@ -786,11 +786,15 @@ void DrawHints(IDirect3DDevice9* dev, bool mp) {
       y += header_h;
 
       char line1[96], line2[96], line3[96];
-      const char* time_str = mp                   ? "LIVE (MP)"
-                             : g_st.paused        ? "PAUSED"
-                             : g_st.time_step > 0 ? freecam::kTimeSteps[g_st.time_step].label
-                                                  : "LIVE (1x)";
-      snprintf(line1, sizeof line1, "TIME: %s", time_str);
+      if (mp) {
+        snprintf(line1, sizeof line1, "TIME: LIVE (MP)");
+      } else if (g_st.paused) {
+        snprintf(line1, sizeof line1, "TIME: PAUSED (%s)", freecam::kTimeSteps[g_st.time_step].label);
+      } else if (g_st.time_step > 0) {
+        snprintf(line1, sizeof line1, "TIME: %s", freecam::kTimeSteps[g_st.time_step].label);
+      } else {
+        snprintf(line1, sizeof line1, "TIME: LIVE (1x)");
+      }
       snprintf(line2, sizeof line2, "SMOOTH: %s  |  %s", freecam::SmoothModeLabel(g_st.smooth_mode),
                freecam::InputModeLabel(g_st.input_mode));
       int roll_deg = static_cast<int>(std::lround(g_st.roll * freecam::kRadToDeg));
