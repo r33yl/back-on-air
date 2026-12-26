@@ -169,6 +169,10 @@ bool ss_hudres_wanted();                  // display.cpp / aspect.cpp hook for i
 int ss_hudres_scale_for(unsigned base_w, unsigned base_h);  // aspect.cpp: Scaleform GViewport scale for a HUD target
 void ss_hudres_device(void* device, unsigned bb_w, unsigned bb_h);  // from display.cpp's CreateDevice wrap
 void ss_hudres_after_reset(unsigned bb_w, unsigned bb_h);           // from display.cpp's Reset wrap, after Reset worked
+// cartex.cpp: car_textures, uncompressed / higher-resolution composite car liveries and decals.
+bool ss_cartex_wanted();
+void ss_cartex_device(void* device);
+void ss_cartex_before_reset();
 // pipewarm.cpp: pipeline_warmup (SSPC-35): DXVK's graphics pipelines of a level made at its load screen.
 bool ss_pipewarm_wanted();                // display.cpp hooks CreateDevice for it
 void ss_pipewarm_start();                 // patch.cpp at start, after env.*: DXVK_CONFIG numCompilerThreads with pre-compile on

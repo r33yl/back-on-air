@@ -14,7 +14,7 @@ dist: build/dinput8.dll
 installtest:
 	sh tools/dist/test-install.sh build/installtest/sh
 	sh tools/dist/test-install-ps1.sh build/installtest/ps1
-.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest aotest colorgradetest tonemaptest freecamtest hudrestest
+.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest aotest colorgradetest tonemaptest freecamtest hudrestest cartextest
 clean:
 	rm -rf build
 glyphtest: build/glyphtest
@@ -99,3 +99,8 @@ hudrestest: build/hudrestest
 build/hudrestest: test/hudrestest.cpp src/hudres_core.h
 	mkdir -p build
 	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/hudrestest.cpp
+cartextest: build/cartextest
+	./build/cartextest
+build/cartextest: test/cartextest.cpp src/cartex_core.h
+	mkdir -p build
+	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/cartextest.cpp
