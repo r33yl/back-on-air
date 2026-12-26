@@ -461,7 +461,6 @@ void PollInputAndUpdate(HWND hwnd) {
   const bool in_race = (ss_game_state == 5);
   const bool menu_open = ss_menu_open();
   const bool fg = (hwnd != nullptr);
-  const bool mp = IsMultiplayer();
 
   // Release Esc latch once the key is physically let go.
   if (g_esc_latch && !KeyDown(VK_ESCAPE)) InterlockedExchange(&g_esc_latch, 0);
@@ -479,7 +478,7 @@ void PollInputAndUpdate(HWND hwnd) {
       SetCursorHidden(false);
       ss_log("[freecam] exited (left race)");
     }
-    PublishAtomicFlags(mp);
+    PublishAtomicFlags(false);
     return;
   }
 
@@ -507,9 +506,11 @@ void PollInputAndUpdate(HWND hwnd) {
   if (!g_st.active) {
     g_mouse_locked = false;
     SetCursorHidden(false);
-    PublishAtomicFlags(mp);
+    PublishAtomicFlags(false);
     return;
   }
+
+  const bool mp = IsMultiplayer();
 
   // Hotkeys active whenever freecam is on and F1 menu is closed.
   if (g_k_hints.Pressed(allow_hotkeys)) g_st.show_hints = !g_st.show_hints;
@@ -925,9 +926,8 @@ void ss_freecam_present(void* device) {
   EnterCriticalSection(&g_cs);
   PollInputAndUpdate(GameWindow());
   const bool active = g_st.active;
-  const bool mp = IsMultiplayer();
   if (!active && g_gfx.dev) ReleaseHintsGfx();
-  if (active && device) DrawHints(static_cast<IDirect3DDevice9*>(device), mp);
+  if (active && device) DrawHints(static_cast<IDirect3DDevice9*>(device), IsMultiplayer());
   LeaveCriticalSection(&g_cs);
 }
 
