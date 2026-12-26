@@ -131,7 +131,7 @@ void ss_ppicon_present() {
   }
 
   // The HUD is looked at every 32nd present (a quarter of a second at 120 fps; a race's HUD is made during the load,
-  // long before an icon can show), or immediately when the F8 HUD toggle changes.
+  // long before an icon can show), or immediately when the F5 HUD toggle changes.
   static unsigned n = 0;
   if (hidden == g_hidden_hud && (++n & 31)) return;
   const uintptr_t owner = Rd(ss_addr(kHudOwner));

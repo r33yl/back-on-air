@@ -493,7 +493,7 @@ struct MovieEntry {
   bool named;      // its file name was read (an empty name is read again: the definition may still be loading)
   bool logged;     // its file name is in the log
   bool split_hud;  // Hud.gfx / TimerOverlay.gfx: in split screen drawn once per player half (DisplayHook)
-  bool hud;        // race HUD movie hidden by the F8 toggle (DisplayHook)
+  bool hud;        // race HUD movie hidden by the F5 toggle (DisplayHook)
   bool hud_card;   // DialsPower.gfx / DialsInfo.gfx: offscreen HUD card texture cleared when hidden
   char name[80];   // the end of its file name (for the log)
 };
@@ -983,11 +983,11 @@ void ss_aspect_hud_toggle() {
     if (!g_ui_hooked) return;
     InterlockedExchange(&g_hud_hidden, 1);
     EngineValues(CurrentRatio());
-    ss_log("[aspect] HUD hidden (F8)");
+    ss_log("[aspect] HUD hidden (F5)");
   } else {
     InterlockedExchange(&g_hud_hidden, 0);
     EngineValues(CurrentRatio());
-    ss_log("[aspect] HUD shown (F8)");
+    ss_log("[aspect] HUD shown (F5)");
   }
 }
 
