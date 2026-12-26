@@ -14,7 +14,7 @@ dist: build/dinput8.dll
 installtest:
 	sh tools/dist/test-install.sh build/installtest/sh
 	sh tools/dist/test-install-ps1.sh build/installtest/ps1
-.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest aotest colorgradetest tonemaptest
+.PHONY: all clean dist installtest addrstest arkscantest onlinetest tunneltest keyrepeattest padsplittest blurtest aspecttest extrastest aotest colorgradetest tonemaptest freecamtest
 clean:
 	rm -rf build
 glyphtest: build/glyphtest
@@ -89,3 +89,8 @@ tonemaptest: build/tonemaptest
 build/tonemaptest: test/tonemaptest.cpp src/tonemap_core.h
 	mkdir -p build
 	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/tonemaptest.cpp
+freecamtest: build/freecamtest
+	./build/freecamtest
+build/freecamtest: test/freecamtest.cpp src/freecam_core.h
+	mkdir -p build
+	c++ -std=c++17 -O2 -Wall -Wextra -o $@ test/freecamtest.cpp
