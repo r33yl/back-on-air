@@ -631,7 +631,43 @@ void FillMovieName(MovieEntry* e, const std::string& url, uintptr_t def) {
 
 void ENTRY_THIS SetViewportHook(void* movie, const GViewport* vp) {
   const SetViewportFn orig = reinterpret_cast<SetViewportFn>(ss_addr(kOrigSetViewport));
-  if (!vp || !g_ui_on) return orig(movie, vp);
+  if (!vp) return orig(movie, vp);
+  if (ss_hudres_wanted() && vp->bw > 0 && vp->bh > 0) {
+    EnterCriticalSection(&g_cs);
+    MovieEntry* e = FindMovie(movie);
+    if (e && memcmp(vp, &e->out, sizeof(GViewport)) == 0) {
+      e->used = ++g_tick;
+      LeaveCriticalSection(&g_cs);
+      return orig(movie, vp);
+    }
+    const int k = ss_hudres_scale_for(static_cast<unsigned>(vp->bw), static_cast<unsigned>(vp->bh));
+    if (k > 1) {
+      GViewport scaled = *vp;
+      scaled.bw *= k;
+      scaled.bh *= k;
+      scaled.l *= k;
+      scaled.t *= k;
+      scaled.w *= k;
+      scaled.h *= k;
+      scaled.sl *= k;
+      scaled.st *= k;
+      scaled.sw *= k;
+      scaled.sh *= k;
+      if (!e) e = AddMovie(movie);
+      e->used = ++g_tick;
+      e->in = *vp;
+      e->out = scaled;
+      LeaveCriticalSection(&g_cs);
+      static int hud_vp_logged = 0;
+      if (hud_vp_logged < 8) {
+        ++hud_vp_logged;
+        ss_log("[hudres] Scaleform viewport %dx%d -> %dx%d (%dx)", vp->bw, vp->bh, scaled.bw, scaled.bh, k);
+      }
+      return orig(movie, &scaled);
+    }
+    LeaveCriticalSection(&g_cs);
+  }
+  if (!g_ui_on) return orig(movie, vp);
   GViewport out = *vp;
   bool log = false;
   std::string url;
@@ -963,7 +999,7 @@ DWORD WINAPI AspectWorker(LPVOID) {
         ss_log("[aspect] back buffer %dx%d: scene %s, interface %s", bw, bh, cam ? "widened / fov" : "the game's own",
                ui ? "boxed" : "the game's full screen");
       }
-      if (ui) InstallUiHooks();
+      if (ui || ss_hudres_wanted()) InstallUiHooks();
       if (cam) InstallBeginSceneHook();
       EngineValues(g_off ? 0 : ScreenRatio(bw, bh));
     }
