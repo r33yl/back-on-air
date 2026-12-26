@@ -219,6 +219,8 @@ constexpr AddrRow kAddrMap[] = {
     {0x00A286E0, 0x00A28CF0, 0x00A286C0},  // online_login.cpp:58
     {0x00A356A0, 0x00A35CF0, 0x00A35680},  // lodfade.cpp:1021
     {0x00A35815, 0x00A35E65, 0x00A357F5},  // lodfade.cpp:1021
+    {0x00A89240, 0x00A89850, 0x00A89220},  // freecam.cpp:45
+    {0x00A8D9A0, 0x00A8E060, 0x00A8D980},  // freecam.cpp:47
     {0x00ABEF9E, 0x00ABF3DE, 0x00ABEF7E},  // streampool.cpp:136
     {0x00B6B2F4, 0x00B6B6A4, 0x00B6B2E4},  // quality.cpp:446
     {0x00B6C1C0, 0x00B6C570, 0x00B6C1B0},  // picture.cpp:54
@@ -328,6 +330,8 @@ constexpr AddrRow kAddrMap[] = {
     {0x00C41D3C, 0x00C42D8C, 0x00C41D3C},  // glyphs.cpp:122
     {0x00C4AAC4, 0x00C4BB0C, 0x00C4AAC4},  // extras.cpp:56
     {0x00C4BD24, 0x00C4CD6C, 0x00C4BD24},  // online.cpp:40
+    {0x00C5AE64, 0x00C5BEAC, 0x00C5AE64},  // freecam.cpp:44
+    {0x00C5B1F0, 0x00C5C238, 0x00C5B1F0},  // freecam.cpp:46
     {0x00C5C124, 0x00C5D16C, 0x00C5C124},  // patch.cpp:2285
     {0x0118E000, 0x0118F000, 0x0118E000},  // kImageSectionsEnd (.rsrc end / .bind start)
 };

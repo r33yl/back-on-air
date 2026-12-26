@@ -70,8 +70,9 @@ bool Readable(uintptr_t p, size_t n) {
 
 inline uint32_t Rd(uintptr_t va) { return *reinterpret_cast<const volatile uint32_t*>(va); }
 
-bool Sig(uintptr_t va, const uint8_t* b, size_t n) {
-  return Readable(va, n) && memcmp(reinterpret_cast<const void*>(va), b, n) == 0;
+bool Sig(uintptr_t en_va, const uint8_t* b, size_t n) {
+  const uintptr_t va = ss_addr(en_va);
+  return va && Readable(va, n) && ss_sig_match_at(va, b, n);
 }
 
 bool CheckCamCode() {
@@ -85,10 +86,17 @@ bool CheckCamCode() {
 }
 
 bool IsMultiplayer() {
-  const uintptr_t mode = Rd(kModeObj);
+  const uintptr_t mode_va = ss_addr(kModeObj);
+  if (!Readable(mode_va, 4)) return false;
+  const uintptr_t mode = Rd(mode_va);
   if (!mode || !Readable(mode + 8, 4)) return false;
   const uint32_t m = Rd(mode + 8);
   return m == 2 || m == 3;
+}
+
+uintptr_t ReadController() {
+  const uintptr_t va = ss_addr(kController);
+  return Readable(va, 4) ? Rd(va) : 0;
 }
 
 // ------------------------------------------------------------------------------------------- state & sync
@@ -138,13 +146,16 @@ void Sync2dHudMovie() {
     for (int i = 0; i < kHudLayerCount; ++i) g_hidden_2d_huds[i] = 0;
     return;
   }
-  if (!Readable(kMovieRootVt + kMovieGetVisibleOff, 4)) return;
-  const auto set_vis = reinterpret_cast<SetVisibleFn>(Rd(kMovieRootVt + kMovieSetVisibleOff));
-  const auto get_vis = reinterpret_cast<GetVisibleFn>(Rd(kMovieRootVt + kMovieGetVisibleOff));
+  const uintptr_t movie_vt = ss_addr(kMovieRootVt);
+  if (!movie_vt || !Readable(movie_vt + kMovieGetVisibleOff, 4)) return;
+  const auto set_vis = reinterpret_cast<SetVisibleFn>(Rd(movie_vt + kMovieSetVisibleOff));
+  const auto get_vis = reinterpret_cast<GetVisibleFn>(Rd(movie_vt + kMovieGetVisibleOff));
   if (!set_vis || !get_vis) return;
 
   if (want_hide) {
-    const uintptr_t mgr = Rd(kUiLayerMgr);
+    const uintptr_t mgr_va = ss_addr(kUiLayerMgr);
+    if (!Readable(mgr_va, 4)) return;
+    const uintptr_t mgr = Rd(mgr_va);
     if (!mgr || !Readable(mgr, 16)) return;
     const uint32_t count = Rd(mgr + 4);
     const uintptr_t arr = Rd(mgr + 8);
@@ -157,7 +168,7 @@ void Sync2dHudMovie() {
       const uintptr_t holder = Rd(layer + 0x68);
       if (!holder || !Readable(holder + 4, 4)) continue;
       const uintptr_t m = Rd(holder + 4);
-      if (!m || !Readable(m, 4) || Rd(m) != kMovieRootVt) continue;
+      if (!m || !Readable(m, 4) || Rd(m) != movie_vt) continue;
       if (get_vis(reinterpret_cast<void*>(m))) {
         set_vis(reinterpret_cast<void*>(m), false);
         g_hidden_2d_huds[i] = m;
@@ -166,7 +177,7 @@ void Sync2dHudMovie() {
   } else {
     for (int i = 0; i < kHudLayerCount; ++i) {
       const uintptr_t m = g_hidden_2d_huds[i];
-      if (m && Readable(m, 4) && Rd(m) == kMovieRootVt) set_vis(reinterpret_cast<void*>(m), true);
+      if (m && Readable(m, 4) && Rd(m) == movie_vt) set_vis(reinterpret_cast<void*>(m), true);
       g_hidden_2d_huds[i] = 0;
     }
   }
@@ -174,10 +185,12 @@ void Sync2dHudMovie() {
 
 void SyncCameraOnlyHud() {
   const bool want_hide = g_st.active && g_st.input_mode == freecam::kInputCamera;
+  const uintptr_t pb_va = ss_addr(kHudPowerbar);
+  const uintptr_t ib_va = ss_addr(kHudInfobar);
   if (want_hide && !g_hud_suppressed) {
-    if (Readable(kHudPowerbar, 1) && Readable(kHudInfobar, 1)) {
-      volatile uint8_t* pb = reinterpret_cast<volatile uint8_t*>(kHudPowerbar);
-      volatile uint8_t* ib = reinterpret_cast<volatile uint8_t*>(kHudInfobar);
+    if (Readable(pb_va, 1) && Readable(ib_va, 1)) {
+      volatile uint8_t* pb = reinterpret_cast<volatile uint8_t*>(pb_va);
+      volatile uint8_t* ib = reinterpret_cast<volatile uint8_t*>(ib_va);
       if (*pb <= 1 && *ib <= 1) {
         g_saved_powerbar = *pb;
         g_saved_infobar = *ib;
@@ -187,15 +200,15 @@ void SyncCameraOnlyHud() {
       }
     }
   } else if (!want_hide && g_hud_suppressed) {
-    if (Readable(kHudPowerbar, 1) && Readable(kHudInfobar, 1)) {
-      *reinterpret_cast<volatile uint8_t*>(kHudPowerbar) = g_saved_powerbar;
-      *reinterpret_cast<volatile uint8_t*>(kHudInfobar) = g_saved_infobar;
+    if (Readable(pb_va, 1) && Readable(ib_va, 1)) {
+      *reinterpret_cast<volatile uint8_t*>(pb_va) = g_saved_powerbar;
+      *reinterpret_cast<volatile uint8_t*>(ib_va) = g_saved_infobar;
     }
     g_hud_suppressed = false;
   } else if (want_hide && g_hud_suppressed) {
-    if (Readable(kHudPowerbar, 1) && Readable(kHudInfobar, 1)) {
-      *reinterpret_cast<volatile uint8_t*>(kHudPowerbar) = 0;
-      *reinterpret_cast<volatile uint8_t*>(kHudInfobar) = 0;
+    if (Readable(pb_va, 1) && Readable(ib_va, 1)) {
+      *reinterpret_cast<volatile uint8_t*>(pb_va) = 0;
+      *reinterpret_cast<volatile uint8_t*>(ib_va) = 0;
     }
   }
 }
@@ -333,20 +346,25 @@ void __attribute__((thiscall, force_align_arg_pointer)) BumperUpdateHook(void* s
 
 void EnsureRaceCamHooks() {
   if (g_race_cams_hooked) return;
-  if (!Readable(kChaseSlot5, 4) || !Readable(kBumperSlot5, 4)) return;
-  const uint32_t c = Rd(kChaseSlot5), b = Rd(kBumperSlot5);
-  if (c != kChaseUpdateFn || b != kBumperUpdateFn) return;
+  const uintptr_t chase_slot = ss_addr(kChaseSlot5);
+  const uintptr_t bumper_slot = ss_addr(kBumperSlot5);
+  const uint32_t chase_fn = static_cast<uint32_t>(ss_addr(kChaseUpdateFn));
+  const uint32_t bumper_fn = static_cast<uint32_t>(ss_addr(kBumperUpdateFn));
+  if (!chase_fn || !bumper_fn || !Readable(chase_slot, 4) || !Readable(bumper_slot, 4)) return;
+  const uint32_t c = Rd(chase_slot), b = Rd(bumper_slot);
+  if (c != chase_fn || b != bumper_fn) return;
   g_chase_orig = reinterpret_cast<RaceCamUpdateFn>(c);
   g_bumper_orig = reinterpret_cast<RaceCamUpdateFn>(b);
-  const bool ok_c = ss_write_word(reinterpret_cast<void*>(kChaseSlot5), reinterpret_cast<uintptr_t>(&ChaseUpdateHook));
-  const bool ok_b = ss_write_word(reinterpret_cast<void*>(kBumperSlot5), reinterpret_cast<uintptr_t>(&BumperUpdateHook));
+  const bool ok_c = ss_write_word(reinterpret_cast<void*>(chase_slot), reinterpret_cast<uintptr_t>(&ChaseUpdateHook));
+  const bool ok_b = ss_write_word(reinterpret_cast<void*>(bumper_slot), reinterpret_cast<uintptr_t>(&BumperUpdateHook));
   g_race_cams_hooked = ok_c && ok_b;
   ss_log("[freecam] race camera slots hooked (chase=%d bumper=%d)", ok_c ? 1 : 0, ok_b ? 1 : 0);
 }
 
 // Fallback for non-race cameras (intro flyover, crash/takedown Tripod cameras, finish): [[ctrl + 0x14] + 0x2C] + 0x43C.
 uintptr_t LiveDirectorState(uintptr_t ctrl) {
-  if (!ctrl || !Readable(ctrl, 0x18) || Rd(ctrl) != kControllerVt) return 0;
+  const uint32_t ctrl_vt = static_cast<uint32_t>(ss_addr(kControllerVt));
+  if (!ctrl || !ctrl_vt || !Readable(ctrl, 0x18) || Rd(ctrl) != ctrl_vt) return 0;
   const uintptr_t race = Rd(ctrl + 0x14);
   if (!race || !Readable(race + 0x30, 4)) return 0;
   const uintptr_t buf = Rd(race + 0x2C);
@@ -858,7 +876,7 @@ void ss_freecam_after_update() {
   // Fallback entry when neither cChaseCamera nor cBumperCamera ran this frame (e.g., intro flyover or crash camera).
   if (g_want_enter) {
     g_want_enter = false;
-    const uintptr_t ctrl = Rd(kController);
+    const uintptr_t ctrl = ReadController();
     const uintptr_t st = LiveDirectorState(ctrl);
     if (st) {
       freecam::Vec3 p, left, up, fwd;
@@ -887,7 +905,7 @@ void ss_freecam_before_update() {
   g_race_cam_ran_this_step = false;
   if (!g_active_flag) return;
   EnterCriticalSection(&g_cs);
-  const uintptr_t ctrl = Rd(kController);
+  const uintptr_t ctrl = ReadController();
   if (ctrl) WriteDirectorFallback(ctrl);
   LeaveCriticalSection(&g_cs);
 }
@@ -896,7 +914,7 @@ void ss_freecam_on_camctl() {
   if (!g_cs_init || !g_active_flag) return;
   EnterCriticalSection(&g_cs);
   if (!g_race_cam_ran_this_step) {
-    const uintptr_t ctrl = Rd(kController);
+    const uintptr_t ctrl = ReadController();
     if (ctrl) WriteDirectorFallback(ctrl);
   }
   LeaveCriticalSection(&g_cs);
