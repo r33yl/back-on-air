@@ -45,10 +45,22 @@ constexpr uintptr_t kChaseSlot5 = 0xC5AE64;
 constexpr uint32_t kChaseUpdateFn = 0xA89240;
 constexpr uintptr_t kBumperSlot5 = 0xC5B1F0;
 constexpr uint32_t kBumperUpdateFn = 0xA8D9A0;
+// Camera director mode transition slots (vtable slot 4 = GetNextMode):
+//   cPlayerCameraMode (0xC5F54C): returns 5 for cTakeDownCameraMode, 8 for cRubberNeckCameraMode, 0 to stay in race cam.
+//   cTakeDownCameraMode (0xC5EDEC) & cRubberNeckCameraMode (0xC5E838): returning 0 exits an active cutaway via Exit().
+constexpr uintptr_t kPlayerModeSlot4 = 0xC5F55C;
+constexpr uint32_t kPlayerModeNextFn = 0xAB3C40;
+constexpr uintptr_t kTakedownModeSlot4 = 0xC5EDFC;
+constexpr uint32_t kTakedownModeNextFn = 0xAB26E0;
+constexpr uintptr_t kRubberNeckModeSlot4 = 0xC5E848;
+constexpr uint32_t kRubberNeckModeNextFn = 0xAB1600;
+// "LetterBox/LetterBox Amount" float tweakable (default 0.118f).
+constexpr uintptr_t kLetterboxAmount = 0xD36F54;
 constexpr uint32_t kStateSize = 0x68;
 constexpr uint32_t kDirectorStateOff = 0x43C;
 
 using RaceCamUpdateFn = void(__attribute__((thiscall)) *)(void*, void*);
+using CamModeNextFn = int(__attribute__((thiscall)) *)(void*, void*);
 
 bool Readable(uintptr_t p, size_t n) {
   if (!p) return false;
@@ -137,6 +149,33 @@ uint8_t g_saved_powerbar = 1;
 uint8_t g_saved_infobar = 1;
 uintptr_t g_hidden_2d_huds[kHudLayerCount] = {};
 
+bool g_letterbox_suppressed = false;
+float g_saved_letterbox = 0.118f;
+
+void SyncLetterbox() {
+  const bool active = (ss_game_state == 5) && g_st.active;
+  const uintptr_t lb = ss_addr(kLetterboxAmount);
+  // Suppress cinematic letterbox bars while freecam is active so vertical framing never shifts.
+  if (active) {
+    if (Readable(lb, 4)) {
+      float cur = 0.0f;
+      memcpy(&cur, reinterpret_cast<const void*>(lb), 4);
+      if (!g_letterbox_suppressed) {
+        g_saved_letterbox = cur;
+        g_letterbox_suppressed = true;
+      }
+      if (cur != 0.0f) {
+        const float zero = 0.0f;
+        memcpy(reinterpret_cast<void*>(lb), &zero, 4);
+      }
+    }
+  } else if (g_letterbox_suppressed) {
+    if (Readable(lb, 4))
+      memcpy(reinterpret_cast<void*>(lb), &g_saved_letterbox, 4);
+    g_letterbox_suppressed = false;
+  }
+}
+
 // Main-thread sync for the 2D bumper-cam dial layers (0x40, 0x44) via GFxMovieRoot::SetVisible.
 void Sync2dHudMovie() {
   const bool in_race = (ss_game_state == 5);
@@ -215,6 +254,7 @@ void SyncCameraOnlyHud() {
 
 void PublishAtomicFlags(bool mp) {
   SyncCameraOnlyHud();
+  SyncLetterbox();
   const bool on = g_st.active && !ss_menu_open();
   InterlockedExchange(&g_active_flag, g_st.active ? 1 : 0);
   InterlockedExchange(&g_capturing_flag, (on && g_st.input_mode == freecam::kInputCamera) ? 1 : 0);
@@ -229,15 +269,30 @@ void PublishAtomicFlags(bool mp) {
 
 RaceCamUpdateFn g_chase_orig = nullptr;
 RaceCamUpdateFn g_bumper_orig = nullptr;
+CamModeNextFn g_player_mode_orig = nullptr;
+CamModeNextFn g_takedown_mode_orig = nullptr;
+CamModeNextFn g_rubberneck_mode_orig = nullptr;
 bool g_race_cams_hooked = false;
+bool g_cam_modes_hooked = false;
 bool g_race_cam_ran_this_step = false;
+uintptr_t g_owner_cam_self = 0;  // in split-screen, bind freecam to player 1's camera instance only
 
 struct SavedCamState {
   uintptr_t ptr = 0;
   uint8_t bytes[kStateSize] = {};
   bool valid = false;
 };
-SavedCamState g_saved_chase, g_saved_bumper;
+SavedCamState g_saved_chase, g_saved_bumper, g_saved_other;
+
+bool IsCamStateSane(uintptr_t st_va) {
+  float f[12];
+  memcpy(f, reinterpret_cast<const void*>(st_va + 0x04), sizeof f);
+  for (float v : f)
+    if (!std::isfinite(v)) return false;
+  // Forward vector at +0x34 (f[9..11]) must be non-zero.
+  const float fwd_sq = f[9] * f[9] + f[10] * f[10] + f[11] * f[11];
+  return fwd_sq > 0.01f;
+}
 
 // The race camera's FOV when freecam started: the speed-dependent widening is left out while freecam runs.
 float g_base_fov1 = 0.0f, g_base_fov2 = 0.0f;
@@ -295,8 +350,22 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
   const uintptr_t st_before = Readable(self_va + 4, 4) ? Rd(self_va + 4) : 0;
   if (saved.valid && st_before && st_before == saved.ptr && Readable(st_before, kStateSize)) {
     memcpy(reinterpret_cast<void*>(st_before), saved.bytes, kStateSize);
+    saved.valid = false;
   }
-  saved.valid = false;
+
+  // In split-screen, player 2's camera runs orig() with dt ~ 1.6e-7 while world pause is active, which makes
+  // cChaseCamera::Update produce a NaN/degenerate view matrix (solid blue clear color on the second viewport).
+  // Snapshot P2's last valid state before orig() and hold it frozen while paused.
+  const bool is_other_cam = g_active_flag && g_owner_cam_self != 0 && self_va != g_owner_cam_self;
+  if (is_other_cam && g_paused_flag && st_before && Readable(st_before, kStateSize)) {
+    if (g_saved_other.valid && st_before == g_saved_other.ptr) {
+      memcpy(reinterpret_cast<void*>(st_before), g_saved_other.bytes, kStateSize);
+    } else if (IsCamStateSane(st_before)) {
+      memcpy(g_saved_other.bytes, reinterpret_cast<const void*>(st_before), kStateSize);
+      g_saved_other.ptr = st_before;
+      g_saved_other.valid = true;
+    }
+  }
 
   orig(self, arg);
 
@@ -308,11 +377,15 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
     g_want_exit = false;
     g_st.Exit();
     g_have_base_fov = false;
+    g_owner_cam_self = 0;
+    g_saved_other.valid = false;
     ss_log("[freecam] exited");
     PublishAtomicFlags(IsMultiplayer());
   }
   if (g_want_enter && st && Readable(st, kStateSize)) {
     g_want_enter = false;
+    g_owner_cam_self = self_va;
+    g_saved_other.valid = false;
     freecam::Vec3 p, left, up, fwd;
     memcpy(&p, reinterpret_cast<const void*>(st + 0x04), 12);
     memcpy(&left, reinterpret_cast<const void*>(st + 0x14), 12);
@@ -327,11 +400,22 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
     PublishAtomicFlags(IsMultiplayer());
   }
   if (g_st.active && st && Readable(st, kStateSize)) {
-    memcpy(saved.bytes, reinterpret_cast<const void*>(st), kStateSize);
-    saved.ptr = st;
-    saved.valid = true;
-    WriteCameraStateStruct(st);
-    g_race_cam_ran_this_step = true;
+    if (g_owner_cam_self == 0) g_owner_cam_self = self_va;
+    if (self_va == g_owner_cam_self) {
+      memcpy(saved.bytes, reinterpret_cast<const void*>(st), kStateSize);
+      saved.ptr = st;
+      saved.valid = true;
+      WriteCameraStateStruct(st);
+      g_race_cam_ran_this_step = true;
+    } else if (g_paused_flag) {
+      if (g_saved_other.valid && st == g_saved_other.ptr) {
+        memcpy(reinterpret_cast<void*>(st), g_saved_other.bytes, kStateSize);
+      }
+    } else if (IsCamStateSane(st)) {
+      memcpy(g_saved_other.bytes, reinterpret_cast<const void*>(st), kStateSize);
+      g_saved_other.ptr = st;
+      g_saved_other.valid = true;
+    }
   }
   LeaveCriticalSection(&g_cs);
 }
@@ -344,21 +428,66 @@ void __attribute__((thiscall, force_align_arg_pointer)) BumperUpdateHook(void* s
   HandleRaceCamUpdate(self, arg, g_bumper_orig, g_saved_bumper);
 }
 
+int __attribute__((thiscall, force_align_arg_pointer)) PlayerModeNextHook(void* self, void* ctx) {
+  const int next = g_player_mode_orig(self, ctx);
+  // While freecam is active, suppress opponent takedown cutaways (5 = cTakeDownCameraMode) and
+  // Power Play rubberneck cameras (8 = cRubberNeckCameraMode) without affecting post-race or own crash respot.
+  if (g_active_flag && (next == 5 || next == 8)) return 0;
+  return next;
+}
+
+int __attribute__((thiscall, force_align_arg_pointer)) TakedownModeNextHook(void* self, void* ctx) {
+  // If a takedown cutaway was already playing when freecam was toggled on, exit it cleanly on the next tick.
+  if (g_active_flag || g_want_enter) return 0;
+  return g_takedown_mode_orig(self, ctx);
+}
+
+int __attribute__((thiscall, force_align_arg_pointer)) RubberNeckModeNextHook(void* self, void* ctx) {
+  // If a rubberneck cutaway was already playing when freecam was toggled on, exit it cleanly on the next tick.
+  if (g_active_flag || g_want_enter) return 0;
+  return g_rubberneck_mode_orig(self, ctx);
+}
+
 void EnsureRaceCamHooks() {
-  if (g_race_cams_hooked) return;
-  const uintptr_t chase_slot = ss_addr(kChaseSlot5);
-  const uintptr_t bumper_slot = ss_addr(kBumperSlot5);
-  const uint32_t chase_fn = static_cast<uint32_t>(ss_addr(kChaseUpdateFn));
-  const uint32_t bumper_fn = static_cast<uint32_t>(ss_addr(kBumperUpdateFn));
-  if (!chase_fn || !bumper_fn || !Readable(chase_slot, 4) || !Readable(bumper_slot, 4)) return;
-  const uint32_t c = Rd(chase_slot), b = Rd(bumper_slot);
-  if (c != chase_fn || b != bumper_fn) return;
-  g_chase_orig = reinterpret_cast<RaceCamUpdateFn>(c);
-  g_bumper_orig = reinterpret_cast<RaceCamUpdateFn>(b);
-  const bool ok_c = ss_write_word(reinterpret_cast<void*>(chase_slot), reinterpret_cast<uintptr_t>(&ChaseUpdateHook));
-  const bool ok_b = ss_write_word(reinterpret_cast<void*>(bumper_slot), reinterpret_cast<uintptr_t>(&BumperUpdateHook));
-  g_race_cams_hooked = ok_c && ok_b;
-  ss_log("[freecam] race camera slots hooked (chase=%d bumper=%d)", ok_c ? 1 : 0, ok_b ? 1 : 0);
+  if (!g_race_cams_hooked) {
+    const uintptr_t chase_slot = ss_addr(kChaseSlot5);
+    const uintptr_t bumper_slot = ss_addr(kBumperSlot5);
+    const uint32_t chase_fn = static_cast<uint32_t>(ss_addr(kChaseUpdateFn));
+    const uint32_t bumper_fn = static_cast<uint32_t>(ss_addr(kBumperUpdateFn));
+    if (chase_fn && bumper_fn && Readable(chase_slot, 4) && Readable(bumper_slot, 4)) {
+      const uint32_t c = Rd(chase_slot), b = Rd(bumper_slot);
+      if (c == chase_fn && b == bumper_fn) {
+        g_chase_orig = reinterpret_cast<RaceCamUpdateFn>(c);
+        g_bumper_orig = reinterpret_cast<RaceCamUpdateFn>(b);
+        const bool ok_c = ss_write_word(reinterpret_cast<void*>(chase_slot), reinterpret_cast<uintptr_t>(&ChaseUpdateHook));
+        const bool ok_b = ss_write_word(reinterpret_cast<void*>(bumper_slot), reinterpret_cast<uintptr_t>(&BumperUpdateHook));
+        g_race_cams_hooked = ok_c && ok_b;
+        ss_log("[freecam] race camera slots hooked (chase=%d bumper=%d)", ok_c ? 1 : 0, ok_b ? 1 : 0);
+      }
+    }
+  }
+  if (!g_cam_modes_hooked) {
+    const uintptr_t pm_slot = ss_addr(kPlayerModeSlot4);
+    const uintptr_t td_slot = ss_addr(kTakedownModeSlot4);
+    const uintptr_t rn_slot = ss_addr(kRubberNeckModeSlot4);
+    const uint32_t pm_fn = static_cast<uint32_t>(ss_addr(kPlayerModeNextFn));
+    const uint32_t td_fn = static_cast<uint32_t>(ss_addr(kTakedownModeNextFn));
+    const uint32_t rn_fn = static_cast<uint32_t>(ss_addr(kRubberNeckModeNextFn));
+    if (pm_fn && td_fn && rn_fn && Readable(pm_slot, 4) && Readable(td_slot, 4) && Readable(rn_slot, 4)) {
+      const uint32_t pm = Rd(pm_slot), td = Rd(td_slot), rn = Rd(rn_slot);
+      if (pm == pm_fn && td == td_fn && rn == rn_fn) {
+        g_player_mode_orig = reinterpret_cast<CamModeNextFn>(pm);
+        g_takedown_mode_orig = reinterpret_cast<CamModeNextFn>(td);
+        g_rubberneck_mode_orig = reinterpret_cast<CamModeNextFn>(rn);
+        const bool ok_p = ss_write_word(reinterpret_cast<void*>(pm_slot), reinterpret_cast<uintptr_t>(&PlayerModeNextHook));
+        const bool ok_t = ss_write_word(reinterpret_cast<void*>(td_slot), reinterpret_cast<uintptr_t>(&TakedownModeNextHook));
+        const bool ok_r = ss_write_word(reinterpret_cast<void*>(rn_slot), reinterpret_cast<uintptr_t>(&RubberNeckModeNextHook));
+        g_cam_modes_hooked = ok_p && ok_t && ok_r;
+        ss_log("[freecam] camera mode slots hooked (player=%d takedown=%d rubberneck=%d)", ok_p ? 1 : 0, ok_t ? 1 : 0,
+               ok_r ? 1 : 0);
+      }
+    }
+  }
 }
 
 // Fallback for non-race cameras (intro flyover, crash/takedown Tripod cameras, finish): [[ctrl + 0x14] + 0x2C] + 0x43C.
@@ -469,6 +598,8 @@ void PollInputAndUpdate(HWND hwnd) {
   if (!in_race) {
     g_saved_chase.valid = false;
     g_saved_bumper.valid = false;
+    g_saved_other.valid = false;
+    g_owner_cam_self = 0;
     if (g_st.active) {
       g_st.Exit();
       g_want_enter = false;
@@ -867,6 +998,8 @@ void ss_freecam_after_update() {
     g_want_exit = false;
     g_st.Exit();
     g_have_base_fov = false;
+    g_owner_cam_self = 0;
+    g_saved_other.valid = false;
     ss_log("[freecam] exited");
     PublishAtomicFlags(IsMultiplayer());
     Sync2dHudMovie();
@@ -897,6 +1030,7 @@ void ss_freecam_after_update() {
   }
 
   Sync2dHudMovie();
+  if (g_st.active && !g_race_cam_ran_this_step) g_owner_cam_self = 0;
   g_race_cam_ran_this_step = false;
   LeaveCriticalSection(&g_cs);
 }
@@ -906,6 +1040,7 @@ void ss_freecam_before_update() {
   g_race_cam_ran_this_step = false;
   if (!g_active_flag) return;
   EnterCriticalSection(&g_cs);
+  SyncLetterbox();
   const uintptr_t ctrl = ReadController();
   if (ctrl) WriteDirectorFallback(ctrl);
   LeaveCriticalSection(&g_cs);

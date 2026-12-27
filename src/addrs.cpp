@@ -221,6 +221,9 @@ constexpr AddrRow kAddrMap[] = {
     {0x00A35815, 0x00A35E65, 0x00A357F5},  // lodfade.cpp:1021
     {0x00A89240, 0x00A89850, 0x00A89220},  // freecam.cpp:45
     {0x00A8D9A0, 0x00A8E060, 0x00A8D980},  // freecam.cpp:47
+    {0x00AB1600, 0x00AB1BA0, 0x00AB15E0},  // freecam.cpp: kRubberNeckModeNextFn
+    {0x00AB26E0, 0x00AB2C80, 0x00AB26C0},  // freecam.cpp: kTakedownModeNextFn
+    {0x00AB3C40, 0x00AB41E0, 0x00AB3C20},  // freecam.cpp: kPlayerModeNextFn
     {0x00ABEF9E, 0x00ABF3DE, 0x00ABEF7E},  // streampool.cpp:136
     {0x00B6B2F4, 0x00B6B6A4, 0x00B6B2E4},  // quality.cpp:446
     {0x00B6C1C0, 0x00B6C570, 0x00B6C1B0},  // picture.cpp:54
@@ -333,6 +336,9 @@ constexpr AddrRow kAddrMap[] = {
     {0x00C5AE64, 0x00C5BEAC, 0x00C5AE64},  // freecam.cpp:44
     {0x00C5B1F0, 0x00C5C238, 0x00C5B1F0},  // freecam.cpp:46
     {0x00C5C124, 0x00C5D16C, 0x00C5C124},  // patch.cpp:2285
+    {0x00C5E848, 0x00C5F898, 0x00C5E848},  // freecam.cpp: kRubberNeckModeSlot4
+    {0x00C5EDFC, 0x00C5FE4C, 0x00C5EDFC},  // freecam.cpp: kTakedownModeSlot4
+    {0x00C5F55C, 0x00C605AC, 0x00C5F55C},  // freecam.cpp: kPlayerModeSlot4
     {0x0118E000, 0x0118F000, 0x0118E000},  // kImageSectionsEnd (.rsrc end / .bind start)
 };
 constexpr size_t kAddrMapCount = sizeof(kAddrMap) / sizeof(kAddrMap[0]);
