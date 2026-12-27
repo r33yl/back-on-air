@@ -49,6 +49,7 @@
 #include <unordered_map>
 #include <vector>
 #include "menu.h"
+#include "shadowpcf_core.h"
 #include "ss_shared.h"
 
 namespace {
@@ -60,6 +61,7 @@ constexpr float kBands[3] = {0.0f, 0.25f, 0.4f};  // off, on, high: the share of
 
 volatile int g_level = 0;  // 0 off, 1 on, 2 high
 volatile float g_softness = 1.0f;  // shadow_softness: the filter radius's factor (1 = console)
+volatile int g_filter = shadowpcf::kFilterClean;  // shadow_filter: 0 game (8-tap), 1 clean (4x4 bilinear PCF)
 bool g_rotate = false;              // aa = taa / taa_high at start (and SS_SHADOW_ROTATE not 0): TAA's per-frame tap rotation
 bool g_said_rotation = false;
 int g_ab_n = 0, g_ab_phase = -1;  // test aid SS_SHADOW_AB_AT (seconds after the hook's first call)
@@ -72,14 +74,15 @@ CreatePixelShaderFn g_create_ps = nullptr;
 
 // ------------------------------------------------------------------ shader bytecode (shader model 3)
 
-constexpr uint32_t kTemp = 0x80000000, kConst = 0xA0000000, kMisc = 0x90001000;  // register parameter tokens
+constexpr uint32_t kTemp = 0x80000000, kConst = 0xA0000000, kSampler = 0xA0000800, kMisc = 0x90001000;  // register parameter tokens
 constexpr uint32_t kX = 0, kY = 1, kZ = 2, kW = 3;
 constexpr uint32_t Dst(uint32_t reg, uint32_t mask) { return reg | (mask << 16); }
 constexpr uint32_t Src(uint32_t reg, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
   return reg | ((a | (b << 2) | (c << 4) | (d << 6)) << 16);
 }
 constexpr uint32_t Op(uint32_t code, uint32_t params) { return code | (params << 24); }
-constexpr uint32_t kMov = 1, kAdd = 2, kMad = 4, kMul = 5, kFrc = 0x13, kDcl = 0x1F, kDef = 0x51, kDefi = 0x30, kDefb = 0x2F;
+constexpr uint32_t kMov = 1, kAdd = 2, kMad = 4, kMul = 5, kDp4 = 9, kFrc = 0x13, kDcl = 0x1F, kDef = 0x51, kDefi = 0x30,
+                   kDefb = 0x2F, kCmp = 0x58;
 constexpr uint32_t kSincos = 0x25, kTexld = 0x42, kTexldl = 0x5F;
 constexpr uint32_t kCtab = 0x42415443;  // 'CTAB'
 
@@ -124,17 +127,19 @@ int CtabRegister(const std::vector<uint32_t>& code, const char* want, uint16_t w
   return -1;
 }
 
-// What a shader that reads the sun shadow names: the splits, the filter radius per cascade, the rotation noise.
+// What a shader that reads the sun shadow names: the splits, the filter radius per cascade, the Poisson disk, the rotation noise.
 struct Regs {
-  int split = -1;   // ShadowMap_SplitDists (float constant)
-  int filter = -1;  // ShadowMap_FilterScale (float constant)
-  int rotate = -1;  // ShadowMap_texRotate (sampler)
+  int split = -1;    // ShadowMap_SplitDists (float constant)
+  int filter = -1;   // ShadowMap_FilterScale (float constant)
+  int poisson = -1;  // ShadowMap_Poisson (8 float constants)
+  int rotate = -1;   // ShadowMap_texRotate (sampler)
 };
 
 Regs ShadowRegs(const std::vector<uint32_t>& code) {
   Regs r;
   r.split = CtabRegister(code, "ShadowMap_SplitDists", 2);
   r.filter = CtabRegister(code, "ShadowMap_FilterScale", 2);
+  r.poisson = CtabRegister(code, "ShadowMap_Poisson", 2);
   r.rotate = CtabRegister(code, "ShadowMap_texRotate", 3);
   return r;
 }
@@ -143,19 +148,26 @@ Regs ShadowRegs(const std::vector<uint32_t>& code) {
 struct Made {
   std::vector<uint32_t> code;  // empty: no variant (refused, or nothing to change)
   bool refused = false;        // the shader could not take it (else nothing applied to it)
-  int band_from = -1, filter_from = -1, sincos_at = -1, live = -1;
+  int band_from = -1, filter_from = -1, sincos_at = -1, live = -1, pcf_grid = 0;
 };
 
 // The variant. band >= 0: the splits read from a temporary with x and y times 1 - band * noise (shadow smoothing).
 // ext: the filter radius read times live.x (shadow_softness) and the taps' rotation angle turned by live.y - 0.5 of a
-// full turn before its sincos (TAA's per-frame rotation; live.y = 0.5 leaves it as it is). Refused when the shader
-// cannot take it: not ps_3_0, too few free temporaries or constants, a float constant read with relative addressing.
-Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band, bool ext) {
+// full turn before its sincos (TAA's per-frame rotation; live.y = 0.5 leaves it as it is).
+// pcf_grid 1..4: upgrades 8-tap INTZ Poisson PCF blocks to exact 1-texel NxN bilinear PCF (N = pcf_grid + 2: 3x3,
+// 4x4, 5x5, or 6x6 continuous tent filter with zero noise, zero stripes, and zero texel-skip shimmer).
+Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band, bool ext, int pcf_grid, int atlas_scale) {
   Made m;
   const bool want_band = band >= 0.0f && regs.split >= 0 && regs.split < 224;
   const bool want_filter = ext && regs.filter >= 0 && regs.filter < 224;
   const bool want_rot = ext && regs.rotate >= 0 && regs.rotate < 16;
-  if (!want_band && !want_filter && !want_rot) return m;
+  const int grid_n = shadowpcf::BilinearGridSize(pcf_grid);
+  const shadowpcf::PcfBlock pcf =
+      (grid_n > 0 && regs.poisson >= 0) ? shadowpcf::FindPcfBlock(code, regs.poisson) : shadowpcf::PcfBlock{};
+  const bool do_bilinear = pcf.valid;
+  const bool do_zero_rot = do_bilinear && regs.rotate >= 0 && regs.rotate < 16;
+  const bool need_sincos = want_rot || do_zero_rot;
+  if (!want_band && !want_filter && !need_sincos && !do_bilinear) return m;
   m.refused = true;
   if (code.size() < 2 || code[0] != 0xFFFF0300) return m;
   bool temp_used[32] = {}, const_used[224] = {}, vpos = false, ended = false, rotate_read = false;
@@ -198,21 +210,41 @@ Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band
     i += 1 + len;
   }
   if (!ended || !at) return m;
-  if (want_rot && !sincos) return m;  // the rotation is not where the known readers have it
+  if (need_sincos && !sincos) return m;  // the rotation is not where the known readers have it
+
+  const bool need_rot_tmp = want_rot && !do_zero_rot;
+  const bool need_kr = need_rot_tmp;
+  const bool need_live = want_filter || need_rot_tmp;
+
   // Free registers, from the top.
-  int temps[3] = {-1, -1, -1}, consts[4] = {-1, -1, -1, -1};
-  int nt = 0, nc = 0;
-  const int need_t = int(want_band) + int(want_filter) + int(want_rot);
-  const int need_c = (want_band ? 2 : 0) + (want_rot ? 1 : 0) + (want_filter || want_rot ? 1 : 0);
-  for (int i = 31; i >= 0 && nt < need_t; --i)
-    if (!temp_used[i]) temps[nt++] = i;
-  for (int i = 223; i >= 0 && nc < need_c; --i)
-    if (!const_used[i]) consts[nc++] = i;
-  if (nt < need_t || nc < need_c) return m;
+  std::vector<int> temps, consts;
+  const int need_t = int(want_band) + int(want_filter) + int(need_rot_tmp) + (do_bilinear ? 6 : 0);
+  const int need_c = (want_band ? 2 : 0) + (need_kr ? 1 : 0) + (need_live ? 1 : 0) + (do_bilinear ? 4 : 0);
+  for (int i = 31; i >= 0 && static_cast<int>(temps.size()) < need_t; --i)
+    if (!temp_used[i]) temps.push_back(i);
+  for (int i = 223; i >= 0 && static_cast<int>(consts.size()) < need_c; --i)
+    if (!const_used[i]) consts.push_back(i);
+  if (static_cast<int>(temps.size()) < need_t || static_cast<int>(consts.size()) < need_c) return m;
+
   int ti = 0, ci = 0;
-  const int t_band = want_band ? temps[ti++] : -1, t_filter = want_filter ? temps[ti++] : -1, t_rot = want_rot ? temps[ti++] : -1;
-  const int k0 = want_band ? consts[ci++] : -1, k1 = want_band ? consts[ci++] : -1;
-  const int kr = want_rot ? consts[ci++] : -1, live = want_filter || want_rot ? consts[ci++] : -1;
+  const int t_band = want_band ? temps[ti++] : -1;
+  const int t_filter = want_filter ? temps[ti++] : -1;
+  const int t_rot = need_rot_tmp ? temps[ti++] : -1;
+  const int t_uv = do_bilinear ? temps[ti++] : -1;
+  const int t_s = do_bilinear ? temps[ti++] : -1;
+  const int t_d = do_bilinear ? temps[ti++] : -1;
+  const int t_wx = do_bilinear ? temps[ti++] : -1;
+  const int t_f = do_bilinear ? temps[ti++] : -1;
+  const int t_acc = do_bilinear ? temps[ti++] : -1;
+
+  const int k0 = want_band ? consts[ci++] : -1;
+  const int k1 = want_band ? consts[ci++] : -1;
+  const int kr = need_kr ? consts[ci++] : -1;
+  const int live = need_live ? consts[ci++] : -1;
+  const int c_cfg = do_bilinear ? consts[ci++] : -1;
+  const int c_atlas = do_bilinear ? consts[ci++] : -1;
+  const int c_off0 = do_bilinear ? consts[ci++] : -1;
+  const int c_off1 = do_bilinear ? consts[ci++] : -1;
 
   // The definitions and the declaration first, then the instructions.
   std::vector<uint32_t> add;
@@ -223,9 +255,22 @@ Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band
     });
     if (!vpos) add.insert(add.end(), {Op(kDcl, 2), 0x80000000, Dst(kMisc, 3)});
   }
-  if (want_rot)
+  if (need_kr)
     add.insert(add.end(), {Op(kDef, 5), Dst(kConst | static_cast<uint32_t>(kr), 15), Bits(0.159154943f), Bits(6.28318548f),
                            Bits(-3.14159274f), 0});
+  if (do_bilinear) {
+    const float aw = 1024.0f * static_cast<float>(atlas_scale > 0 ? atlas_scale : 1);
+    const float ah = 3072.0f * static_cast<float>(atlas_scale > 0 ? atlas_scale : 1);
+    const float inv_norm = 1.0f / static_cast<float>((grid_n - 1) * (grid_n - 1));
+    const float odd_shift = (grid_n & 1) ? 0.5f : 0.0f;  // odd grids (3x3, 5x5) center at floor(uv*W)+0.5
+    add.insert(add.end(), {
+        Op(kDef, 5), Dst(kConst | static_cast<uint32_t>(c_cfg), 15), Bits(1.0f), Bits(0.0f), Bits(inv_norm), Bits(odd_shift - 0.5f),
+        Op(kDef, 5), Dst(kConst | static_cast<uint32_t>(c_atlas), 15), Bits(aw), Bits(ah), Bits(1.0f / aw), Bits(1.0f / ah),
+        Op(kDef, 5), Dst(kConst | static_cast<uint32_t>(c_off0), 15), Bits(-2.0f), Bits(-1.0f), Bits(0.0f), Bits(1.0f),
+        Op(kDef, 5), Dst(kConst | static_cast<uint32_t>(c_off1), 15), Bits(2.0f), Bits(3.0f), Bits(0.5f), 0,
+    });
+  }
+
   if (want_band) {
     const uint32_t s = kTemp | static_cast<uint32_t>(t_band), c0 = kConst | static_cast<uint32_t>(k0),
                    c1 = kConst | static_cast<uint32_t>(k1), sp = kConst | static_cast<uint32_t>(regs.split), pos = kMisc;
@@ -249,9 +294,10 @@ Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band
   }
   m.code.assign(code.begin(), code.begin() + static_cast<ptrdiff_t>(at));
   m.code.insert(m.code.end(), add.begin(), add.end());
-  // The shader's own instructions: every read of the splits' or the filter's register made a read of its temporary
-  // (its swizzle and modifier kept); before the rotation's sincos, its angle (-pi .. pi) turned by live.y - 0.5:
-  //   r.x = frac(angle / 2 pi + live.y) * 2 pi - pi;  sincos dst, r.x
+
+  // The shader's own instructions: every read of the splits' or the filter's register made a read of its temporary;
+  // at sincos: replace with fixed angle 0 (clean), IGN angle (smooth/ultra), or TAA-turned angle (game);
+  // at pcf.start_word: replace the 8-tap Poisson block with 16-tap / 24-tap Vogel disk PCF.
   for (size_t i = at; i < code.size();) {
     const uint32_t op = code[i];
     if (op == 0x0000FFFF) {
@@ -261,15 +307,158 @@ Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band
     const uint32_t c = op & 0xFFFF;
     const size_t n = c == 0xFFFE ? ((op >> 16) & 0x7FFF) : ((op >> 24) & 0xF);
     const bool regs_here = c != 0xFFFE && c != kDef && c != kDefi && c != kDefb && c != kDcl;
-    if (want_rot && i == sincos) {
-      const uint32_t r = kTemp | static_cast<uint32_t>(t_rot), k = kConst | static_cast<uint32_t>(kr),
-                     lv = kConst | static_cast<uint32_t>(live);
+
+    if (do_bilinear && i == pcf.start_word) {
+      const uint32_t uv = kTemp | static_cast<uint32_t>(t_uv);
+      const uint32_t s_reg = kTemp | static_cast<uint32_t>(t_s);
+      const uint32_t d_reg = kTemp | static_cast<uint32_t>(t_d);
+      const uint32_t cfg = kConst | static_cast<uint32_t>(c_cfg);
+      const uint32_t smap = Src(kSampler | pcf.smap_reg, kX, kY, kZ, kW);
+      const uint32_t wx = kTemp | static_cast<uint32_t>(t_wx);
+      const uint32_t f_reg = kTemp | static_cast<uint32_t>(t_f);
+      const uint32_t acc = kTemp | static_cast<uint32_t>(t_acc);
+      const uint32_t atl = kConst | static_cast<uint32_t>(c_atlas);
+      const uint32_t off0 = kConst | static_cast<uint32_t>(c_off0);  // (-2, -1, 0, +1)
+      const uint32_t off1 = kConst | static_cast<uint32_t>(c_off1);  // (+2, +3, 0.5, 0)
+      constexpr uint32_t kNeg = 0x01000000u;
+
+      // Helper returning (const_reg, swizzle_comp) for integer texel offset d in [-2 .. +3].
+      auto off_tok = [&](int d) -> uint32_t {
+        if (d == -2) return Src(off0, kX, kX, kX, kX);
+        if (d == -1) return Src(off0, kY, kY, kY, kY);
+        if (d == 0) return Src(off0, kZ, kZ, kZ, kZ);
+        if (d == 1) return Src(off0, kW, kW, kW, kW);
+        if (d == 2) return Src(off1, kX, kX, kX, kX);
+        return Src(off1, kY, kY, kY, kY);
+      };
+
+      // Compute base shadow UV in uv.xy and negated receiver depth in uv.z once.
+      if (pcf.has_invw) {
+        m.code.insert(m.code.end(), {
+            Op(kMul, 3), Dst(uv, 3), pcf.uv_tok, pcf.invw_tok,
+            Op(kMul, 3), Dst(uv, 4), pcf.z_src0, pcf.z_src1,
+        });
+      } else {
+        m.code.insert(m.code.end(), {
+            Op(kMov, 2), Dst(uv, 3), pcf.uv_tok,
+            Op(kMov, 2), Dst(uv, 4), pcf.z_src0,
+        });
+      }
+
+      // Exact 1-texel NxN bilinear PCF (N = 3, 4, 5, or 6):
+      // Even N (4, 6): tc = uv * (W, H) - 0.5, f = frac(tc), base = uv - f / (W, H)
+      // Odd  N (3, 5): tc = uv * (W, H),       f = frac(tc), base = uv + (0.5 - f) / (W, H)
       m.code.insert(m.code.end(), {
-          Op(kMad, 4), Dst(r, 1), code[i + 2], Src(k, kX, kX, kX, kX), Src(lv, kY, kY, kY, kY),
-          Op(kFrc, 2), Dst(r, 1), Src(r, kX, kX, kX, kX),
-          Op(kMad, 4), Dst(r, 1), Src(r, kX, kX, kX, kX), Src(k, kY, kY, kY, kY), Src(k, kZ, kZ, kZ, kZ),
-          op, code[i + 1], Src(r, kX, kX, kX, kX),
+          Op(kMad, 4), Dst(s_reg, 3), Src(uv, kX, kY, kY, kY), Src(atl, kX, kY, kY, kY), Src(cfg, kW, kW, kW, kW),
+          Op(kFrc, 2), Dst(s_reg, 3), Src(s_reg, kX, kY, kY, kY),
+          Op(kMad, 4), Dst(uv, 3), Src(s_reg, kX, kY, kY, kY) | kNeg, Src(atl, kZ, kW, kW, kW), Src(uv, kX, kY, kY, kY),
       });
+      if (grid_n & 1) {
+        m.code.insert(m.code.end(), {
+            Op(kMad, 4), Dst(uv, 3), Src(off1, kZ, kZ, kZ, kZ), Src(atl, kZ, kW, kW, kW), Src(uv, kX, kY, kY, kY),
+        });
+      }
+      // f_reg = (1 - fx, fx, 1 - fy, fy)
+      m.code.insert(m.code.end(), {
+          Op(kAdd, 3), Dst(f_reg, 1), Src(cfg, kX, kX, kX, kX), Src(s_reg, kX, kX, kX, kX) | kNeg,
+          Op(kMov, 2), Dst(f_reg, 2), Src(s_reg, kX, kX, kX, kX),
+          Op(kAdd, 3), Dst(f_reg, 4), Src(cfg, kX, kX, kX, kX), Src(s_reg, kY, kY, kY, kY) | kNeg,
+          Op(kMov, 2), Dst(f_reg, 8), Src(s_reg, kY, kY, kY, kY),
+      });
+      // First-4-column weight vector wx:
+      //   N=3: (1-fx, 1, fx, 0)   N=4: (1-fx, 1, 1, fx)   N=5,6: (1-fx, 1, 1, 1)
+      m.code.insert(m.code.end(), {
+          Op(kMov, 2), Dst(wx, 1), Src(f_reg, kX, kX, kX, kX),
+          Op(kMov, 2), Dst(wx, 2), Src(cfg, kX, kX, kX, kX),
+          Op(kMov, 2), Dst(wx, 4), (grid_n == 3) ? Src(f_reg, kY, kY, kY, kY) : Src(cfg, kX, kX, kX, kX),
+          Op(kMov, 2), Dst(wx, 8),
+          (grid_n == 3) ? Src(cfg, kY, kY, kY, kY) : (grid_n == 4) ? Src(f_reg, kY, kY, kY, kY) : Src(cfg, kX, kX, kX, kX),
+      });
+
+      const int d_min = -(grid_n - 1) / 2;  // N=3,4 -> -1; N=5,6 -> -2
+      const int g0_cnt = grid_n < 4 ? grid_n : 4;
+      for (int r = 0; r < grid_n; ++r) {
+        const int dy = d_min + r;
+        m.code.insert(m.code.end(), {
+            Op(kMad, 4), Dst(uv, 8), off_tok(dy), Src(atl, kW, kW, kW, kW), Src(uv, kY, kY, kY, kY),
+        });
+        // Group 0: columns 0 .. g0_cnt-1
+        for (int c_i = 0; c_i < g0_cnt; ++c_i) {
+          m.code.insert(m.code.end(), {
+              Op(kMad, 4), Dst(s_reg, 1), off_tok(d_min + c_i), Src(atl, kZ, kZ, kZ, kZ), Src(uv, kX, kX, kX, kX),
+              Op(kMov, 2), Dst(s_reg, 2), Src(uv, kW, kW, kW, kW),
+              Op(kMov, 2), Dst(s_reg, 12), Src(cfg, kY, kY, kY, kY),
+              Op(kTexldl, 3), Dst(s_reg, 15), Src(s_reg, kX, kY, kZ, kW), smap,
+              Op(kMov, 2), Dst(d_reg, 1u << c_i), Src(s_reg, kX, kX, kX, kX),
+          });
+        }
+        if (g0_cnt == 3) m.code.insert(m.code.end(), {Op(kMov, 2), Dst(d_reg, 8), Src(cfg, kY, kY, kY, kY)});
+        m.code.insert(m.code.end(), {
+            Op(kAdd, 3), Dst(d_reg, 15), Src(d_reg, kX, kY, kZ, kW), Src(uv, kZ, kZ, kZ, kZ),
+            Op(kCmp, 4), Dst(d_reg, 15), Src(d_reg, kX, kY, kZ, kW), Src(cfg, kX, kX, kX, kX), Src(cfg, kY, kY, kY, kY),
+            Op(kDp4, 3), Dst(acc, 1), Src(d_reg, kX, kY, kZ, kW), Src(wx, kX, kY, kZ, kW),
+        });
+        // Group 1 (N=5: col 4 weighted by fx; N=6: col 4 weighted by 1, col 5 weighted by fx)
+        if (grid_n > 4) {
+          const int rem = grid_n - 4;
+          for (int c_i = 0; c_i < rem; ++c_i) {
+            m.code.insert(m.code.end(), {
+                Op(kMad, 4), Dst(s_reg, 1), off_tok(d_min + 4 + c_i), Src(atl, kZ, kZ, kZ, kZ), Src(uv, kX, kX, kX, kX),
+                Op(kMov, 2), Dst(s_reg, 2), Src(uv, kW, kW, kW, kW),
+                Op(kMov, 2), Dst(s_reg, 12), Src(cfg, kY, kY, kY, kY),
+                Op(kTexldl, 3), Dst(s_reg, 15), Src(s_reg, kX, kY, kZ, kW), smap,
+                Op(kMov, 2), Dst(d_reg, 1u << c_i), Src(s_reg, kX, kX, kX, kX),
+            });
+          }
+          m.code.insert(m.code.end(), {
+              Op(kAdd, 3), Dst(d_reg, 3), Src(d_reg, kX, kY, kY, kY), Src(uv, kZ, kZ, kZ, kZ),
+              Op(kCmp, 4), Dst(d_reg, 3), Src(d_reg, kX, kY, kY, kY), Src(cfg, kX, kX, kX, kX), Src(cfg, kY, kY, kY, kY),
+          });
+          if (rem == 1) {
+            m.code.insert(m.code.end(), {
+                Op(kMad, 4), Dst(acc, 1), Src(d_reg, kX, kX, kX, kX), Src(f_reg, kY, kY, kY, kY), Src(acc, kX, kX, kX, kX),
+            });
+          } else {
+            m.code.insert(m.code.end(), {
+                Op(kAdd, 3), Dst(acc, 1), Src(acc, kX, kX, kX, kX), Src(d_reg, kX, kX, kX, kX),
+                Op(kMad, 4), Dst(acc, 1), Src(d_reg, kY, kY, kY, kY), Src(f_reg, kY, kY, kY, kY), Src(acc, kX, kX, kX, kX),
+            });
+          }
+        }
+        // Accumulate weighted row into acc.y: row 0 *= (1-fy), middle rows *= 1, last row *= fy.
+        if (r == 0) {
+          m.code.insert(m.code.end(), {Op(kMul, 3), Dst(acc, 2), Src(acc, kX, kX, kX, kX), Src(f_reg, kZ, kZ, kZ, kZ)});
+        } else if (r == grid_n - 1) {
+          m.code.insert(m.code.end(), {
+              Op(kMad, 4), Dst(acc, 2), Src(acc, kX, kX, kX, kX), Src(f_reg, kW, kW, kW, kW), Src(acc, kY, kY, kY, kY),
+          });
+        } else {
+          m.code.insert(m.code.end(), {Op(kAdd, 3), Dst(acc, 2), Src(acc, kY, kY, kY, kY), Src(acc, kX, kX, kX, kX)});
+        }
+      }
+      m.code.insert(m.code.end(), {Op(kMul, 3), pcf.out_dst, Src(acc, kY, kY, kY, kY), Src(cfg, kZ, kZ, kZ, kZ)});
+      i = pcf.after_end_word;
+      continue;
+    }
+
+    if (need_sincos && i == sincos) {
+      if (do_zero_rot) {
+        const uint32_t sc_r = kTemp | (code[i + 1] & 0x7FFu);
+        const uint32_t cfg = kConst | static_cast<uint32_t>(c_cfg);
+        m.code.insert(m.code.end(), {
+            Op(kMov, 2), Dst(sc_r, 1), Src(cfg, kX, kX, kX, kX),  // cos(0) = 1.0
+            Op(kMov, 2), Dst(sc_r, 2), Src(cfg, kY, kY, kY, kY),  // sin(0) = 0.0
+        });
+      } else {
+        const uint32_t r = kTemp | static_cast<uint32_t>(t_rot), k = kConst | static_cast<uint32_t>(kr),
+                       lv = kConst | static_cast<uint32_t>(live);
+        m.code.insert(m.code.end(), {
+            Op(kMad, 4), Dst(r, 1), code[i + 2], Src(k, kX, kX, kX, kX), Src(lv, kY, kY, kY, kY),
+            Op(kFrc, 2), Dst(r, 1), Src(r, kX, kX, kX, kX),
+            Op(kMad, 4), Dst(r, 1), Src(r, kX, kX, kX, kX), Src(k, kY, kY, kY, kY), Src(k, kZ, kZ, kZ, kZ),
+            op, code[i + 1], Src(r, kX, kX, kX, kX),
+        });
+      }
       i += 1 + n;
       continue;
     }
@@ -290,18 +479,23 @@ Made MakeVariant(const std::vector<uint32_t>& code, const Regs& regs, float band
   m.refused = false;
   m.band_from = want_band ? regs.split : -1;
   m.filter_from = want_filter ? regs.filter : -1;
-  m.sincos_at = want_rot ? static_cast<int>(sincos) : -1;
+  m.sincos_at = need_sincos ? static_cast<int>(sincos) : -1;
   m.live = live;
+  m.pcf_grid = do_bilinear ? grid_n : 0;
   return m;
 }
 
-// Per game shader: what it reads, and its variants per smoothing level (0 off, 1 on, 2 high) and with or without the
-// softness / rotation part (made on first use).
+// Per game shader: what it reads, and its variants per smoothing level (0..2), softness/rotation (0..1), and pcf grid (0..4).
 struct Entry {
   Regs regs;
-  IDirect3DPixelShader9* variant[3][2] = {};
-  int live[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
-  bool tried[3][2] = {};
+  IDirect3DPixelShader9* variant[3][2][5] = {};
+  int live[3][2][5] = {};
+  bool tried[3][2][5] = {};
+  Entry() {
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 2; ++b)
+        for (int c = 0; c < 5; ++c) live[a][b][c] = -1;
+  }
 };
 std::unordered_map<IDirect3DPixelShader9*, Entry> g_shaders;
 std::unordered_map<IDirect3DPixelShader9*, IDirect3DPixelShader9*> g_ours;  // our variants (passed through as they are) -> the game's shader
@@ -318,7 +512,7 @@ std::vector<uint32_t> Code(IDirect3DPixelShader9* ps) {
   return code;
 }
 
-IDirect3DPixelShader9* VariantOf(IDirect3DDevice9* d, IDirect3DPixelShader9* ps, int level, int ext, int* live) {
+IDirect3DPixelShader9* VariantOf(IDirect3DDevice9* d, IDirect3DPixelShader9* ps, int level, int ext, int pcf_grid, int* live) {
   auto it = g_shaders.find(ps);
   if (it == g_shaders.end()) {
     Entry e;
@@ -327,39 +521,44 @@ IDirect3DPixelShader9* VariantOf(IDirect3DDevice9* d, IDirect3DPixelShader9* ps,
     it = g_shaders.emplace(ps, e).first;
   }
   Entry& e = it->second;
-  if (e.regs.split < 0 && e.regs.filter < 0 && e.regs.rotate < 0) return nullptr;
+  if (e.regs.split < 0 && e.regs.filter < 0 && e.regs.rotate < 0 && e.regs.poisson < 0) return nullptr;
   if (e.regs.filter < 0 && e.regs.rotate < 0) ext = 0;  // nothing of the softness / rotation part to carry
-  if (!e.tried[level][ext]) {
-    e.tried[level][ext] = true;
+  if (e.regs.poisson < 0) pcf_grid = 0;
+  if (level == 0 && ext == 0 && pcf_grid == 0) return nullptr;
+  if (!e.tried[level][ext][pcf_grid]) {
+    e.tried[level][ext][pcf_grid] = true;
     const std::vector<uint32_t> code = Code(ps);
-    const Made v = MakeVariant(code, e.regs, level > 0 ? kBands[level] : -1.0f, ext != 0);
+    const Made v = MakeVariant(code, e.regs, level > 0 ? kBands[level] : -1.0f, ext != 0, pcf_grid, ss_shadowres_scale());
     IDirect3DPixelShader9* made = nullptr;
     if (v.code.empty() || FAILED(g_create_ps(d, reinterpret_cast<const DWORD*>(v.code.data()), &made))) made = nullptr;
-    e.variant[level][ext] = made;
-    e.live[level][ext] = made ? v.live : -1;
+    e.variant[level][ext][pcf_grid] = made;
+    e.live[level][ext][pcf_grid] = made ? v.live : -1;
     if (made) {
       g_ours[made] = ps;
       ++ss_shader_map_gen;  // hdr.cpp's cache of Original() is made again
       ss_pipewarm_derived(made, ps, 2);
       if (++g_made <= 60)
-        ss_log("[shadow] variant %u: splits from c%d (band %.2f), filter radius from c%d, tap rotation %s; run-time constant c%d "
+        ss_log("[shadow] variant %u: splits from c%d (band %.2f), filter radius from c%d, pcf %s, tap rotation %s; run-time constant c%d "
                "(%u -> %u tokens)",
                g_made, v.band_from, level > 0 ? kBands[level] : 0.0f, v.filter_from,
+               v.pcf_grid > 0 ? (std::to_string(v.pcf_grid) + "x" + std::to_string(v.pcf_grid) + " bilinear").c_str() : "game",
                v.sincos_at >= 0 ? ("at the sincos, token " + std::to_string(v.sincos_at)).c_str() : "none", v.live,
                static_cast<unsigned>(code.size()), static_cast<unsigned>(v.code.size()));
     } else if (v.refused && ++g_refused <= 8) {
-      ss_log("[shadow] a shader reading the sun shadow (splits c%d, filter c%d, rotation s%d) took no variant (%u tokens): "
+      ss_log("[shadow] a shader reading the sun shadow (splits c%d, filter c%d, poisson c%d, rotation s%d) took no variant (%u tokens): "
              "drawn as the game has it",
-             e.regs.split, e.regs.filter, e.regs.rotate, static_cast<unsigned>(code.size()));
+             e.regs.split, e.regs.filter, e.regs.poisson, e.regs.rotate, static_cast<unsigned>(code.size()));
     }
   }
-  *live = e.live[level][ext];
-  return e.variant[level][ext];
+  *live = e.live[level][ext][pcf_grid];
+  return e.variant[level][ext][pcf_grid];
 }
 
 HRESULT __attribute__((stdcall, force_align_arg_pointer)) SetPixelShaderHook(IDirect3DDevice9* d, IDirect3DPixelShader9* ps) {
   int level = g_level;
   if (level < 0 || level > 2) level = 0;
+  int filter_mode = g_filter;
+  if (filter_mode < 0 || filter_mode > 1) filter_mode = shadowpcf::kFilterGame;
   float scale = g_softness;
   bool rotate = g_rotate;
   if (g_ab_n) {  // test aid SS_SHADOW_AB_AT="t1,t2": the console filter without rotation, then rotation, then both
@@ -374,16 +573,18 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) SetPixelShaderHook(IDi
     if (phase < 2) scale = 1.0f;
     if (phase < 1) rotate = false;
   }
+  const int pcf_grid = (filter_mode == shadowpcf::kFilterClean) ? shadowpcf::BilinearGridIndex(scale) : 0;
   // TAA's per-frame rotation: only in a frame TAA's resolve takes jittered (it averages the frames); never without TAA,
   // where a new pattern every frame would shimmer.
   const int frame = rotate ? ss_postfx_taa_frame() : -1;
   const int ext = scale != 1.0f || frame >= 0;
-  if (!ps || (level == 0 && !ext) || d != g_dev || ss_own_drawing != 0) return g_set_ps(d, ps);
+  if (!ps || (level == 0 && !ext && pcf_grid == 0) || d != g_dev || ss_own_drawing != 0)
+    return g_set_ps(d, ps);
   const DWORD tid = GetCurrentThreadId();
   if (!g_thread) g_thread = tid;
   if (tid != g_thread || g_ours.count(ps)) return g_set_ps(d, ps);
   int live = -1;
-  IDirect3DPixelShader9* v = VariantOf(d, ps, level, ext, &live);
+  IDirect3DPixelShader9* v = VariantOf(d, ps, level, ext, pcf_grid, &live);
   const HRESULT hr = g_set_ps(d, v ? v : ps);
   if (v && live >= 0) {
     // x: the filter radius's factor; y: 0.5 + this frame's turn of the taps (a golden-ratio sequence: every frame a
@@ -464,17 +665,21 @@ float ParseSoftness(const std::string& v) {
 }  // namespace
 
 void ss_shadowsmooth_start() {
-  if (!ss_conf_present() && !getenv("SS_SHADOW_SMOOTHING") && !getenv("SS_SHADOW_SOFTNESS")) return;  // no conf file: the DLL does nothing
+  if (!ss_conf_present() && !getenv("SS_SHADOW_SMOOTHING") && !getenv("SS_SHADOW_SOFTNESS") && !getenv("SS_CLEAN_SHADOWS"))
+    return;  // no conf file: the DLL does nothing
   const char* e = getenv("SS_SHADOW_SMOOTHING");
   g_level = Parse(e ? std::string(e) : ss_conf("shadow_smoothing"));
   const char* sf = getenv("SS_SHADOW_SOFTNESS");
   g_softness = ParseSoftness(sf ? std::string(sf) : ss_conf("shadow_softness"));
+  const char* cs = getenv("SS_CLEAN_SHADOWS");
+  g_filter = shadowpcf::ParseFilter(cs ? std::string(cs) : ss_conf("clean_shadows"));
   const char* a = getenv("SS_AA");
   const std::string aa = a ? std::string(a) : ss_conf("aa");
   const char* r = getenv("SS_SHADOW_ROTATE");  // a test aid: 0 = no per-frame rotation under TAA (A / B)
   g_rotate = (aa == "taa" || aa == "taa_high") && !(r && *r == '0');
-  ss_log("[shadow] shadow_smoothing %s, shadow_softness x%.2f, TAA tap rotation %s",
+  ss_log("[shadow] shadow_smoothing %s, shadow_softness x%.2f, clean_shadows %s, TAA tap rotation %s",
          g_level == 0 ? "off" : g_level == 1 ? "on (band 0.25)" : "high (band 0.4)", g_softness,
+         g_filter == shadowpcf::kFilterClean ? "on (4x4 bilinear PCF)" : "off",
          g_rotate ? "on (in jittered frames)" : (aa == "taa" || aa == "taa_high") ? "off (SS_SHADOW_ROTATE=0)" : "off (no TAA)");
   if (const char* ab = getenv("SS_SHADOW_AB_AT")) {
     unsigned a = 0, b = 0;
@@ -485,11 +690,12 @@ void ss_shadowsmooth_start() {
       ss_log("[shadow] test aid: SS_SHADOW_AB_AT %u, %u", a, b);
     }
   }
-  if (g_level > 0 || g_softness != 1.0f || g_rotate) CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
+  if (g_level > 0 || g_softness != 1.0f || g_rotate || g_filter != shadowpcf::kFilterGame)
+    CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
 }
 
-// The settings menu: at once while the hook is in (smoothing on or high, a softness other than console, or TAA at
-// start); else RESTART NEEDED. The new value takes effect the next time the game sets a shader that reads the shadow
+// The settings menu: at once while the hook is in (smoothing on or high, a softness other than console, filter other than game,
+// or TAA at start); else RESTART NEEDED. The new value takes effect the next time the game sets a shader that reads the shadow
 // (every frame for the sun pass).
 bool ss_shadowsmooth_apply(const char* key, const char* value) {
   if (!g_dev) return false;
@@ -503,6 +709,12 @@ bool ss_shadowsmooth_apply(const char* key, const char* value) {
     ss_log("[shadow] softness from the settings menu: x%.2f", g_softness);
     return true;
   }
+  if (!strcmp(key, "clean_shadows")) {
+    g_filter = shadowpcf::ParseFilter(value ? value : "");
+    ss_log("[shadow] clean_shadows from the settings menu: %s",
+           g_filter == shadowpcf::kFilterClean ? "on (4x4 bilinear PCF)" : "off");
+    return true;
+  }
   return false;
 }
 
@@ -513,11 +725,15 @@ void* ss_shadowsmooth_variant(void* device, void* ps) {
   auto* d = static_cast<IDirect3DDevice9*>(device);
   int level = g_level;
   if (level < 0 || level > 2) level = 0;
+  int filter_mode = g_filter;
+  if (filter_mode < 0 || filter_mode > 1) filter_mode = shadowpcf::kFilterGame;
+  const int pcf_grid = (filter_mode == shadowpcf::kFilterClean) ? shadowpcf::BilinearGridIndex(g_softness) : 0;
   const int ext = g_softness != 1.0f || g_rotate;
-  if (!ps || !g_create_ps || d != g_dev || g_ours.count(static_cast<IDirect3DPixelShader9*>(ps)) || (level == 0 && !ext))
+  if (!ps || !g_create_ps || d != g_dev || g_ours.count(static_cast<IDirect3DPixelShader9*>(ps)) ||
+      (level == 0 && !ext && pcf_grid == 0))
     return nullptr;
   int live = -1;
-  return VariantOf(d, static_cast<IDirect3DPixelShader9*>(ps), level, ext, &live);
+  return VariantOf(d, static_cast<IDirect3DPixelShader9*>(ps), level, ext, pcf_grid, &live);
 }
 
 void* ss_shadowsmooth_original(void* ps) {
