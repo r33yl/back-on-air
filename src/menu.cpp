@@ -205,8 +205,8 @@ const KeyInfo kKeys[] = {
     {"shadow_resolution", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW DETAIL", "Sharper shadows. 4096 is for desktop graphics cards."},
     {"shadow_smoothing", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW BLENDING",
      "Hides the line in front of the car where sharp shadows turn into soft ones."},
-    {"clean_shadows", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "CLEAN SHADOWS",
-     "Removes grainy noise on sun shadows (especially on cars and at high shadow detail)."},
+    {"shadow_filter", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW FILTER",
+     "Sun shadow sampling: 16/32-tap Vogel IGN keeps soft edges with less noise; Crisp PCF removes noise completely."},
     {"shadow_softness", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW SOFTNESS",
      "How soft the edges of sun shadows are. Softest can show stripes on slopes."},
     {"lod_smoothing", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "POP-IN FADE", "Fades scenery in and out instead of letting it pop."},
@@ -452,7 +452,10 @@ void RegisterBuiltins() {
   Register(MenuChoiceRow("shadow_smoothing", "SHADOW BLENDING", MENU_PAGE_GRAPHICS, MENU_LIVE, "high",
                          {{"off", "OFF"}, {"on", "ON"}, {"high", "WIDE"}}, ss_shadowsmooth_apply),
            false);
-  onoff("clean_shadows", "CLEAN SHADOWS", MENU_PAGE_GRAPHICS, MENU_LIVE, "true", ss_shadowsmooth_apply);
+  Register(MenuChoiceRow("shadow_filter", "SHADOW FILTER", MENU_PAGE_GRAPHICS, MENU_LIVE, "32",
+                         {{"game", "GAME (8 TAP)"}, {"16", "SOFT (16 TAP)"}, {"32", "ULTRA (32 TAP)"}, {"pcf", "CRISP (PCF)"}},
+                         ss_shadowsmooth_apply),
+           false);
   // The sun shadow filter's radius (shadowsmooth.cpp, a constant of the same variants): live while that hook is in.
   Register(MenuChoiceRow("shadow_softness", "SHADOW SOFTNESS", MENU_PAGE_GRAPHICS, MENU_LIVE, "console",
                          {{"0.75", "SHARPER (0.75X)"}, {"console", "NORMAL (1X)"}, {"1.25", "SOFTER (1.25X)"}, {"1.5", "SOFTEST (1.5X)"}},

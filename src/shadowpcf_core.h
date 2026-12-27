@@ -1,7 +1,9 @@
-// Pure PS 3.0 bytecode helpers for upgrading Split/Second's 8-tap rotated Poisson shadow PCF
-// to a continuous 4x4 bilinear PCF (3x3 tent filter over 16 exact atlas texels: zero noise, zero stripes).
+// Pure PS 3.0 bytecode helpers for upgrading Split/Second's 8-tap rotated Poisson shadow PCF:
+//   - soft 16-tap / 32-tap Vogel disk + Interleaved Gradient Noise (keeps soft world-space penumbra)
+//   - crisp exact 1-texel 3x3..6x6 bilinear PCF (zero noise, zero shimmer)
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -9,17 +11,45 @@
 namespace shadowpcf {
 
 enum FilterMode : int {
-  kFilterGame = 0,   // original 8-tap rotated Poisson (ShadowMap_texRotate)
-  kFilterClean = 1,  // 4x4 bilinear PCF (3x3 continuous filter on 16 texels: zero noise, zero stripes)
+  kFilterGame = 0,  // original 8-tap rotated Poisson (ShadowMap_texRotate)
+  kFilter16 = 1,    // 16-tap Vogel disk + Interleaved Gradient Noise (IGN)
+  kFilter32 = 2,    // 32-tap Vogel disk + Interleaved Gradient Noise (IGN)
+  kFilterPcf = 3,   // exact 1-texel 3x3..6x6 bilinear PCF (zero noise, zero shimmer)
 };
 
 inline int ParseFilter(const std::string& v) {
   if (v == "game" || v == "off" || v == "false" || v == "0" || v == "8") return kFilterGame;
-  return kFilterClean;  // clean / on / true / 4x4 / default
+  if (v == "16" || v == "soft" || v == "1") return kFilter16;
+  if (v == "32" || v == "ultra" || v == "2") return kFilter32;
+  if (v == "pcf" || v == "crisp" || v == "clean" || v == "3") return kFilterPcf;
+  return kFilter32;  // default: 32-tap Vogel + IGN (soft physical penumbra, 4x cleaner than stock)
 }
 
 inline const char* FilterLabel(int mode) {
-  return mode == kFilterClean ? "clean (4x4 bilinear PCF)" : "game (8-tap)";
+  switch (mode) {
+    case kFilter16: return "16-tap Vogel IGN";
+    case kFilter32: return "32-tap Vogel IGN";
+    case kFilterPcf: return "crisp bilinear PCF";
+    default: return "game (8-tap)";
+  }
+}
+
+struct Tap2 {
+  float x, y;
+};
+
+// Vogel disk (golden-angle spiral) normalized to unit radius (matching ShadowMap_Poisson's [-1, 1] scale).
+inline std::vector<Tap2> MakeVogelDisk(int n) {
+  std::vector<Tap2> out;
+  if (n <= 0) return out;
+  out.reserve(static_cast<size_t>(n));
+  constexpr float kGoldenAngle = 2.39996322972865332f;  // pi * (3 - sqrt(5))
+  for (int i = 0; i < n; ++i) {
+    const float r = std::sqrt((static_cast<float>(i) + 0.5f) / static_cast<float>(n));
+    const float theta = static_cast<float>(i) * kGoldenAngle;
+    out.push_back({r * std::cos(theta), r * std::sin(theta)});
+  }
+  return out;
 }
 
 // Detected 8-tap INTZ shadow PCF block inside a ps_3_0 shader.
@@ -28,8 +58,9 @@ struct PcfBlock {
   size_t start_word = 0;      // word offset of first instruction reading ShadowMap_Poisson
   size_t end_word = 0;        // word offset of the final `add` combining the two 4-tap dp4s
   size_t after_end_word = 0;  // word offset of the instruction immediately after end_word
+  uint32_t rot_reg = 0;       // temp register holding 2x2 rotated+scaled basis (xy = e1, zw = e2)
   bool has_invw = false;      // true: Variant A (base_uv = uv_tok * invw_tok, z = z_src0 * z_src1); false: Variant B
-  uint32_t uv_tok = 0;        // source token for shadow UV (r7.xy or r6.xy)
+  uint32_t uv_tok = 0;        // source token for shadow UV (normalized so .xy = (u, v))
   uint32_t invw_tok = 0;      // source token for 1/w (Variant A only)
   uint32_t z_src0 = 0;        // depth compare src0 (Variant A: r2.z; Variant B: -r1.w)
   uint32_t z_src1 = 0;        // depth compare src1 (Variant A: -r2.w; Variant B: unused)
@@ -144,15 +175,21 @@ inline PcfBlock FindPcfBlock(const std::vector<uint32_t>& code, int poisson_reg)
   const auto& d0 = ins[depth_idx];
   if (f0.c == kMul && f0.len == 3 && first_p + 1 < static_cast<int>(ins.size()) && ins[first_p + 1].c == kMad &&
       ins[first_p + 1].len == 4 && d0.c == kMad && d0.len == 4) {
+    const uint32_t s0 = code[f0.off + 2], s1 = code[f0.off + 3];
+    const uint32_t rot_tok = (RegType(s0) == 0u) ? s0 : (RegType(s1) == 0u) ? s1 : 0u;
+    if (!rot_tok) return b;
     const auto& f1 = ins[first_p + 1];
+    b.rot_reg = rot_tok & 0x7FFu;
     b.has_invw = true;
     b.uv_tok = ExtractUvTok(code[f1.off + 2], code[f1.off + 1]);
     b.invw_tok = code[f1.off + 3];
     b.z_src0 = code[d0.off + 2];
     b.z_src1 = code[d0.off + 3];
   } else if (f0.c == kMad && f0.len == 4 && d0.c == kAdd && d0.len == 3) {
-    const uint32_t s2 = code[f0.off + 4];
-    if (RegType(s2) != 0u) return b;
+    const uint32_t s0 = code[f0.off + 2], s1 = code[f0.off + 3], s2 = code[f0.off + 4];
+    const uint32_t rot_tok = (RegType(s1) == 0u) ? s1 : (RegType(s0) == 0u) ? s0 : 0u;
+    if (!rot_tok || RegType(s2) != 0u) return b;
+    b.rot_reg = rot_tok & 0x7FFu;
     b.has_invw = false;
     b.uv_tok = ExtractUvTok(s2, code[f0.off + 1]);
     const uint32_t a0 = code[d0.off + 2], a1 = code[d0.off + 3];

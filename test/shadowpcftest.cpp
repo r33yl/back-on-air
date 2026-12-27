@@ -17,11 +17,21 @@ constexpr uint32_t Op(uint32_t code, uint32_t params) { return code | (params <<
 
 void TestParse() {
   assert(shadowpcf::ParseFilter("game") == shadowpcf::kFilterGame);
-  assert(shadowpcf::ParseFilter("off") == shadowpcf::kFilterGame);
-  assert(shadowpcf::ParseFilter("0") == shadowpcf::kFilterGame);
-  assert(shadowpcf::ParseFilter("clean") == shadowpcf::kFilterClean);
-  assert(shadowpcf::ParseFilter("on") == shadowpcf::kFilterClean);
-  assert(shadowpcf::ParseFilter("") == shadowpcf::kFilterClean);
+  assert(shadowpcf::ParseFilter("8") == shadowpcf::kFilterGame);
+  assert(shadowpcf::ParseFilter("16") == shadowpcf::kFilter16);
+  assert(shadowpcf::ParseFilter("32") == shadowpcf::kFilter32);
+  assert(shadowpcf::ParseFilter("") == shadowpcf::kFilter32);
+  assert(shadowpcf::ParseFilter("pcf") == shadowpcf::kFilterPcf);
+  assert(shadowpcf::ParseFilter("crisp") == shadowpcf::kFilterPcf);
+
+  for (int n : {16, 32}) {
+    const auto disk = shadowpcf::MakeVogelDisk(n);
+    assert(static_cast<int>(disk.size()) == n);
+    for (const auto& t : disk) {
+      const float r = std::sqrt(t.x * t.x + t.y * t.y);
+      assert(r > 0.0f && r < 1.0f);
+    }
+  }
 
   // Split-screen .yz (mask=6) swizzle extraction: r7.xxyw (0x80d00007) -> .xy = (r7.x, r7.y).
   const uint32_t fixed = shadowpcf::ExtractUvTok(0x80d00007u, Dst(kTemp | 4, 6));

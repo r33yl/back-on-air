@@ -677,15 +677,16 @@ gradient noise of the pixel, so over that band the coarser cascade takes a growi
 hand-over, as the port's). Off: nothing is hooked. The menu changes it at once when it was on at start. Log lines
 `[shadow]`. Findings: `docs/lod-shadow.md` section 6.
 
-### Clean shadows (`clean_shadows`; `src/shadowsmooth.cpp`, `src/shadowpcf_core.h`)
+### Shadow filter (`shadow_filter`; `src/shadowsmooth.cpp`, `src/shadowpcf_core.h`)
 
-`clean_shadows = true | false` (default true; `SS_CLEAN_SHADOWS`; GRAPHICS row CLEAN SHADOWS). The game's 14 `INTZ`
-sun-shadow readers take 8 point-sampled Poisson taps rotated by a fixed noise texture (`ShadowMap_texRotate`), which
-leaves visible grainy noise ("sand") on cars and roads, especially without TAA or with `shadow_resolution = 2048` /
-`4096` (where `ShadowMap_FilterScale` stays in 1024-texel UV units and spans 4x more texels). With `clean_shadows = true`, the 8-tap Poisson block in `MakeVariant` is replaced by an exact 1-texel `NxN` bilinear
-PCF (`3x3` / `4x4` / `5x5` / `6x6` continuous tent filter selected by `shadow_softness`: `0.75` / `console` / `1.25` /
-`1.5`) over the active `1024*k x 3072*k` atlas from `ss_shadowres_scale()`, so every texel inside the kernel is
-sampled without skipping or motion shimmer. A8R8G8B8 fallback shaders are left untouched.
+`shadow_filter = game | 16 | 32 | pcf` (default `32`; `SS_SHADOW_FILTER`; GRAPHICS row SHADOW FILTER). The game's 14
+`INTZ` sun-shadow readers take 8 point-sampled Poisson taps rotated by a fixed noise texture (`ShadowMap_texRotate`),
+which leaves grainy noise on cars and roads, especially without TAA or with `shadow_resolution = 2048` / `4096`.
+In `MakeVariant`, `16` and `32` replace the 8-tap Poisson block with a 16-tap or 32-tap Vogel disk rotated by
+Interleaved Gradient Noise (preserving the game's soft world-space penumbra with 2x–4x finer grain), while `pcf`
+replaces it with an exact 1-texel `3x3` / `4x4` / `5x5` / `6x6` bilinear PCF (selected by `shadow_softness`) over the
+active `1024*k x 3072*k` atlas from `ss_shadowres_scale()` for zero noise and zero motion shimmer. A8R8G8B8 fallback
+shaders are left untouched.
 
 ### Shadow softness and TAA tap rotation (`shadow_softness`; `src/shadowsmooth.cpp`)
 
@@ -880,7 +881,7 @@ Pages and rows (reviewed for players, SSPC-33):
 |---|---|
 | DISPLAY | FRAME RATE (30 / 60 / 120), SCREEN SYNC, WINDOW MODE, RENDERER (Windows, only with the `dxvk` folder), PAUSE IN BACKGROUND, ASPECT RATIO, HUD WIDTH, FIELD OF VIEW, SLOW MOTION |
 | HDR (only where the swap chain can do HDR10) | HDR, CALIBRATE HDR, PEAK BRIGHTNESS, GAME BRIGHTNESS (`hdr_paper_white`), HUD BRIGHTNESS, HIGHLIGHTS, LIGHT SOURCES, DEEPER DARKS |
-| GRAPHICS | ANTI-ALIASING, SHARPENING, TEXTURE FILTERING, DRAW DISTANCE, SHADOW DISTANCE, SHADOW BLENDING (`shadow_smoothing`), CLEAN SHADOWS (`clean_shadows`), SHADOW SOFTNESS (`shadow_softness`), POP-IN FADE (`lod_smoothing`), OPPONENT CAR DETAIL, SMOOTH GRADIENTS (`deband`), PRE-COMPILE and PRE-COMPILE ALL TRACKS (`pipeline_warmup`; only under DXVK with the record files) |
+| GRAPHICS | ANTI-ALIASING, SHARPENING, TEXTURE FILTERING, DRAW DISTANCE, SHADOW DISTANCE, SHADOW BLENDING (`shadow_smoothing`), SHADOW FILTER (`shadow_filter`), SHADOW SOFTNESS (`shadow_softness`), POP-IN FADE (`lod_smoothing`), OPPONENT CAR DETAIL, SMOOTH GRADIENTS (`deband`), PRE-COMPILE and PRE-COMPILE ALL TRACKS (`pipeline_warmup`; only under DXVK with the record files) |
 | AUDIO | MASTER, MUSIC, EFFECTS, ENGINES, VOICE, AMBIENCE VOLUME, TRACK REVERB, REVERB AMOUNT, SOUND MIX |
 | CONTROLLER | VIBRATION, VIBRATION STRENGTH, LEFT / RIGHT STICK DEAD ZONE, TRIGGER DEAD ZONE, BUTTON ICONS, CONTROLLERS CONNECTED LATER (`pad_hotplug`) |
 | GAME | SKIP INTRO MOVIES, SKIP PRESS START (`boot_to_menu`), SAVE BACKUPS, ONLINE SIGN-IN and ONLINE NAME (unless `online_server = off`), PC SETTINGS BUTTON IN OPTIONS (`options_prompt`) |
@@ -902,7 +903,7 @@ only carries a grey RESTART tag and says RESTART NEEDED once its saved value dif
 act at once only when the part's hook was put in at start, since the menu never adds a hook: `aa` and `sharpen` when
 either was on at start or the HDR hooks are in (`hdr_ready`, the default), `anisotropy` when it was not `game`,
 `pause_on_focus_loss` when it was `false`, `hdr` unless `hdr_ready = false` and `hdr = false` at start,
-`lod_smoothing` and `shadow_smoothing` when they were `on` or `high` at start (`clean_shadows` and `shadow_softness` too, or when `clean_shadows` was on, `shadow_softness` was
+`lod_smoothing` and `shadow_smoothing` when they were `on` or `high` at start (`shadow_filter` and `shadow_softness` too, or when `shadow_filter` was not `game`, `shadow_softness` was
 not `console`, or `aa` was a TAA mode), and `deband` when it was `on`; otherwise
 they say RESTART NEEDED too. `frame_pacing` (SCREEN SYNC), `fps`, `aspect`, `hud_width`, `fov`, `window_mode`,
 `draw_distance`, `shadow_distance`, `opponent_cars`, `skip_intro` and the other start-up keys are read at start only.
