@@ -121,6 +121,7 @@ void ss_postfx_split(void* device, void* final_surface);   // postfx.cpp: hdr.cp
 bool ss_scene_camera(float view[16], float proj[16], unsigned* seq, bool* taa);  // postfx.cpp, for scenefx.cpp
 void* ss_scene_depth(unsigned w, unsigned h);                                   // postfx.cpp, for scenefx.cpp: IDirect3DTexture9*, referenced
 bool ss_postfx_hooked();                  // postfx.cpp: the frame hooks are in (a scene effect can be switched on live)
+void ss_postfx_after_grade();                              // postfx.cpp: picture.cpp's colour grade just finished (before 3D car HUD)
 bool ss_camera_depth(float* a, float* b);  // postfx.cpp: the scene camera's depth = a + b / distance (false: no single perspective camera)
 void ss_hdr_scene(void* device, void* final_surface);      // from postfx.cpp at the scene/UI split: the scene pass
 void ss_hdr_frame_end(void* device, void* final_surface);  // from postfx.cpp at the game's EndScene: the mask pass

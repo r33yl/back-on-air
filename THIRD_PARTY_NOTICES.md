@@ -8,6 +8,7 @@
 | AMD FidelityFX CAS (the method only; the shader in `src/postfx.cpp` is written from it, no AMD code) | MIT (the original) | the algorithm: 2019 Advanced Micro Devices, Inc. | `sharpen` |
 | ACES Fitted (the method only; the shader in `src/tonemap_core.h` is written from the published fit, no BakingLab code) | MIT (the original) | the algorithm: Stephen Hill | `tonemap = aces` |
 | AgX (the method only; the shader in `src/tonemap_core.h` is written from the published polynomial approximation, no third-party code) | MIT (the approximation) | the transform: Troy Sobotka; polynomial approximation: Benjamin Wrensch | `tonemap = agx` |
+| Anisotropic Kuwahara filter (the method only; the shaders in `src/postfx.cpp` are written from Kyprianidis, Kang & Döllner, 2009, no third-party code) | - | the algorithm: 2009 Jan Eric Kyprianidis, Henry Kang, Jürgen Döllner | `visual_filter = oil_paint` |
 
 ## SMAA licence
 

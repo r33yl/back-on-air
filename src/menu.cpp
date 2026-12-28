@@ -257,6 +257,10 @@ const KeyInfo kKeys[] = {
     {"lens_flare", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "LENS FLARES", "The flares from the sun and bright lights."},
     {"tonemap", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "TONE MAPPING",
      "How bright highlights (sky, sun, fire, headlights) roll off before clipping. Off while HDR is active."},
+    {"visual_filter", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "VISUAL FILTER",
+     "Stylistic post-process (Comic, Halftone, Sketch, Oil Paint, Noir, Old Film, CRT, VHS, Retro, Game Boy, Matrix, TRON, Synthwave, Thermal, Night Vision, Fisheye, Chromatic, Psychedelic)."},
+    {"visual_filter_strength", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "FILTER STRENGTH",
+     "Intensity of the active Visual Filter. Locked when Visual Filter is Off."},
     // pipewarm.cpp registers these two only with DXVK and the record files
     {"pipeline_warmup", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "PRE-COMPILE",
      "Builds the track's graphics while it loads: no stutter in the first race. The first load of each track takes "
@@ -484,6 +488,19 @@ void RegisterBuiltins() {
            false);
   Register(MenuChoiceRow("ao", "AMBIENT OCCLUSION", MENU_PAGE_GRAPHICS, MENU_LIVE, "off",
                          {{"off", "OFF"}, {"low", "LOW"}, {"medium", "MEDIUM"}, {"high", "HIGH"}}, ss_postfx_apply),
+           false);
+  Register(MenuChoiceRow("visual_filter", "VISUAL FILTER", MENU_PAGE_GRAPHICS, MENU_LIVE, "off",
+                         {{"off", "OFF"}, {"comic", "COMIC"}, {"halftone", "HALFTONE"}, {"sketch", "SKETCH"},
+                          {"oil_paint", "OIL PAINT"}, {"noir_red", "NOIR RED"}, {"old_film", "OLD FILM"},
+                          {"crt", "CRT / TV"}, {"vhs", "VHS"}, {"retro", "RETRO"}, {"gameboy", "GAME BOY"},
+                          {"matrix", "MATRIX"}, {"tron", "TRON"}, {"synthwave", "SYNTHWAVE"},
+                          {"thermal", "THERMAL"}, {"night_vision", "NIGHT VISION"}, {"fisheye", "FISHEYE"},
+                          {"chromatic", "CHROMATIC"}, {"psychedelic", "PSYCHEDELIC"}},
+                         ss_postfx_apply),
+           false);
+  Register(MenuChoiceRow("visual_filter_strength", "FILTER STRENGTH", MENU_PAGE_GRAPHICS, MENU_LIVE, "0.5",
+                         {{"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1", "100%"}},
+                         ss_postfx_apply),
            false);
   // Live only while quality.cpp's SetSamplerState hook is in (not game at start); else RESTART NEEDED.
   Register(MenuChoiceRow("anisotropy", "TEXTURE FILTERING", MENU_PAGE_GRAPHICS, MENU_LIVE, "game",
@@ -847,6 +864,18 @@ std::string HelpText(const Item& it) {
 // part could not apply it now, e.g. its hook was not put in at start): both wait for the next start.
 bool NeedsRestart(const Item& it) { return !IsAction(it.row) && it.value != it.running; }
 
+// Dependent rows that do not apply under the current selection are shown dimmed and ignore Left / Right.
+bool RowLocked(const Item& it) {
+  if (!strcmp(it.row.key, "visual_filter_strength")) {
+    for (const Item& other : g_items) {
+      if (!strcmp(other.row.key, "visual_filter"))
+        return other.value.empty() || other.value == "off";
+    }
+    return true;
+  }
+  return false;
+}
+
 // Left / right: the next value is saved to splitsecond.conf at once and, on a live row, applied.
 void Apply(Item& it, const std::string& v) {
   const char* key = it.row.key;
@@ -1147,10 +1176,12 @@ void Navigate(const Input& in) {
   if (g_sel >= n) g_sel = n - 1;
   if (in.up || in.down) g_sel = (g_sel + (in.down ? 1 : -1) + n) % n;
   Item& it = g_items[rows[g_sel]];
-  // Left / right save (and apply) at once; A / Enter works action rows only.
-  if (in.left) Step(it, -1);
-  if (in.right) Step(it, 1);
-  if (in.apply && IsAction(it.row) && it.row.apply) it.row.apply(it.row.key, "");
+  // Left / right save (and apply) at once; A / Enter works action rows only. Locked rows ignore edits.
+  if (!RowLocked(it)) {
+    if (in.left) Step(it, -1);
+    if (in.right) Step(it, 1);
+    if (in.apply && IsAction(it.row) && it.row.apply) it.row.apply(it.row.key, "");
+  }
   if (g_sel < g_scroll) g_scroll = g_sel;
   if (g_sel >= g_scroll + kRowsShown) g_scroll = g_sel - kRowsShown + 1;
 }
@@ -1381,24 +1412,26 @@ void Layout(float W, float H) {
     const int idx = g_scroll + k;
     const Item& it = g_items[rows[idx]];
     const bool focus = idx == g_sel;
+    const bool row_locked = RowLocked(it);
+    const bool disabled_locked = it.row.disabled && it.row.disabled();
+    const bool locked = row_locked || disabled_locked;
     if (focus) {
-      AddQuad(x0 + pad - 10 * u, y, inner + 20 * u, row_h - 2 * u, 0x38FF8C1A);
-      AddQuad(x0 + pad - 10 * u, y, 4 * u, row_h - 2 * u, kOrange);
+      AddQuad(x0 + pad - 10 * u, y, inner + 20 * u, row_h - 2 * u, locked ? 0x20FFFFFF : 0x38FF8C1A);
+      AddQuad(x0 + pad - 10 * u, y, 4 * u, row_h - 2 * u, locked ? kDim : kOrange);
     }
+    const DWORD text_col = locked ? kDim : (focus ? kWhite : kGrey);
     const std::string label = it.row.label;
-    const bool locked = it.row.disabled && it.row.disabled();
-    const DWORD col = locked ? kDim : (focus ? kWhite : kGrey);
-    AddText(g_gfx.body, label, x0 + pad + 4 * u, y, pw * 0.6f, row_h, mid | DT_LEFT, col);
+    AddText(g_gfx.body, label, x0 + pad + 4 * u, y, pw * 0.6f, row_h, mid | DT_LEFT, text_col);
     const float lw = static_cast<float>(TextWidth(g_gfx.body, label));
-    if (NeedsRestart(it)) {
+    if (!locked && NeedsRestart(it)) {
       AddText(g_gfx.small, "RESTART NEEDED", x0 + pad + 4 * u + lw + 12 * u, y, 200 * u, row_h, mid | DT_LEFT, kOrange);
-    } else if (it.row.acts == MENU_RESTART) {
+    } else if (!locked && it.row.acts == MENU_RESTART) {
       AddText(g_gfx.small, "RESTART", x0 + pad + 4 * u + lw + 12 * u, y, 200 * u, row_h, mid | DT_LEFT, kDim);
     }
-    const char* ov = (locked && it.row.display_value) ? it.row.display_value() : nullptr;
-    std::string v = ov ? std::string(ov) : ValueText(it, it.value);
+    const char* ov = (disabled_locked && it.row.display_value) ? it.row.display_value() : nullptr;
+    std::string v = ov ? std::string(ov) : (row_locked ? "N/A" : ValueText(it, it.value));
     if (focus && !locked) v = "<<  " + v + "  >>";
-    AddText(g_gfx.body, v, x0 + pw * 0.45f, y, pw * 0.55f - pad, row_h, mid | DT_RIGHT, col);
+    AddText(g_gfx.body, v, x0 + pw * 0.45f, y, pw * 0.55f - pad, row_h, mid | DT_RIGHT, text_col);
     y += row_h;
   }
   if (g_scroll > 0) AddText(g_gfx.small, "MORE", x0 + pad, y0 + head - 26 * u, inner, 18 * u, mid | DT_RIGHT, kDim);
@@ -1417,10 +1450,12 @@ void Layout(float W, float H) {
   // Prompts.
   const float fy = y0 + ph - foot;
   AddQuad(x0 + pad, fy, inner, 1 * u + 0.5f, 0x40FFFFFF);
-  const MenuRow* sel_row = g_sel >= 0 && g_sel < static_cast<int>(rows.size()) ? &g_items[rows[g_sel]].row : nullptr;
+  const Item* sel_item = g_sel >= 0 && g_sel < static_cast<int>(rows.size()) ? &g_items[rows[g_sel]] : nullptr;
+  const MenuRow* sel_row = sel_item ? &sel_item->row : nullptr;
   const bool action = sel_row && IsAction(*sel_row);
+  const bool locked = sel_item && RowLocked(*sel_item);
   std::string prompts;
-  if (action && !sel_row->apply)  // a note row: nothing to open or change
+  if (locked || (action && !sel_row->apply))  // a locked or note row: nothing to open or change
     prompts = g_used_pad ? "B  CLOSE      LB/RB  PAGE" : "ESC  CLOSE      Q/E  PAGE";
   else if (g_used_pad)
     prompts = action ? "A  OPEN      B  CLOSE      LB/RB  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      B  CLOSE      LB/RB  PAGE";
