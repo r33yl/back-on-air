@@ -47,10 +47,17 @@ void ss_frame_interval(unsigned interval);
 void ss_testshot_surface(void* device, void* surface, const char* name);  // test aid: one 8-bit target saved as <name>.bmp
 void ss_testshot_ask();                   // test aid: a back-buffer capture at the next present (key item "shot")
 void ss_testshot(void* device);           // test aid: SS_SHOT_AT back-buffer captures (testshot.cpp)
+// screenshot.cpp: F11 lossless PNG screenshot (screenshot_mode: all | game | no_hud).
+void ss_screenshot_start();
+void ss_screenshot_before_overlay(void* device);              // patch.cpp Present: polls F11 and captures game / no_hud
+void ss_screenshot_after_overlay(void* device);               // patch.cpp Present: captures all and draws saved toast
+void ss_screenshot_before_reset();                            // menu.cpp Reset: frees toast D3D9 resources
+void ss_menu_hook_reset(void* device);                        // menu.cpp: ensures device ResetHook is installed
 void ss_quality_start();                  // quality.cpp: anisotropy and detail rows, its own thread
 void ss_aspect_start();                   // aspect.cpp: picture shape and fov, starts its own thread
 void ss_aspect_hud_toggle();              // aspect.cpp: hide or show the race HUD movies (F5)
-bool ss_aspect_hud_hidden();              // aspect.cpp: true while the race HUD is hidden
+bool ss_aspect_hud_hidden();              // aspect.cpp: true while the race HUD is hidden (manual F5 or temp shot)
+bool ss_aspect_set_temp_hud_hide(bool hide);  // aspect.cpp: temporary 1-frame HUD hide for no_hud screenshots
 void ss_options_entry_start();            // options_entry.cpp: the PC SETTINGS prompt on the game's Options screen (its own thread)
 void ss_lodfade_start();                  // lodfade.cpp: LOD smoothing (its own thread when wanted)
 void ss_shadowsmooth_start();             // shadowsmooth.cpp: shadow smoothing (its own thread when wanted)

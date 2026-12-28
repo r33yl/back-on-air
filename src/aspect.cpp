@@ -757,7 +757,9 @@ bool DisplayHalves(void* movie, const GViewport& in, const GViewport& out) {
   return true;
 }
 
-volatile long g_hud_hidden = 0;
+volatile long g_hud_hidden = 0;       // manual F5 toggle
+volatile long g_hud_temp_hidden = 0;  // temporary 1-frame hide for screenshot_mode = no_hud
+bool HudHiddenNow() { return g_hud_hidden != 0 || g_hud_temp_hidden != 0; }
 
 // 0: not a hidden HUD movie, 1: 2D HUD overlay, 2: offscreen HUD card texture (DialsPower / DialsInfo).
 int HudMovieKind(void* movie) {
@@ -810,7 +812,7 @@ void ClearOffscreenTarget() {
 
 // Gives the box to a movie whose viewport was set before the wrapper was there (or by anything that went around it).
 void ENTRY_THIS DisplayHook(void* movie) {
-  if (g_hud_hidden && movie) {
+  if (HudHiddenNow() && movie) {
     if (const int kind = HudMovieKind(movie)) {
       if (kind == 2) ClearOffscreenTarget();
       return;
@@ -929,7 +931,7 @@ Tweak g_tweaks[] = {
 void EngineValues(double a) {
   EnterCriticalSection(&g_cs);
   const bool wide = a > 0 && aspectcore::Wider(a);
-  const bool hide = g_hud_hidden != 0;
+  const bool hide = HudHiddenNow();
   const float k = aspectcore::TagScale(wide ? a : 0);
   for (Tweak& t : g_tweaks) {
     const uintptr_t va = ss_addr(t.va), name_va = ss_addr(t.name_va);
@@ -1027,7 +1029,19 @@ void ss_aspect_hud_toggle() {
   }
 }
 
-bool ss_aspect_hud_hidden() { return g_hud_hidden != 0; }
+bool ss_aspect_hud_hidden() { return HudHiddenNow(); }
+
+bool ss_aspect_set_temp_hud_hide(bool hide) {
+  if (hide) {
+    InstallUiHooks();
+    if (!g_ui_hooked) return false;
+    InterlockedExchange(&g_hud_temp_hidden, 1);
+    EngineValues(CurrentRatio());
+    return true;
+  }
+  if (InterlockedExchange(&g_hud_temp_hidden, 0) != 0) EngineValues(CurrentRatio());
+  return true;
+}
 
 // menu.cpp: live fov from the settings overlay (render thread).
 bool ss_aspect_apply(const char* key, const char* value) {

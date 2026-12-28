@@ -300,6 +300,8 @@ const KeyInfo kKeys[] = {
      "The camera shakes when something explodes near you, such as a Power Play."},
     {"mirror_world", LEVEL_PLAYER, MENU_PAGE_GAME, "MIRROR WORLD",
      "Flips races horizontally (track, steering, Power Play icons and car HUD). Menus stay normal."},
+    {"screenshot_mode", LEVEL_PLAYER, MENU_PAGE_GAME, "SCREENSHOT (F11)",
+     "What F11 saves into screenshots\\: Everything (3D + HUD + overlays), Game Only (without overlays), or No HUD (3D scene only)."},
     {"save_backups", LEVEL_PLAYER, MENU_PAGE_GAME, "SAVE BACKUPS",
      "Copies your save at every start into the save-backups folder beside the game. This many copies are kept."},
     {"online_autologin", LEVEL_PLAYER, MENU_PAGE_GAME, "ONLINE SIGN-IN",
@@ -1230,6 +1232,7 @@ void ReleaseGfx() {
 HRESULT WINAPI ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
   ReleaseGfx();  // a reset fails while state blocks or default-pool objects of ours are alive
   ss_freecam_before_reset();
+  ss_screenshot_before_reset();
   return g_reset_orig(dev, pp);
 }
 
@@ -1468,7 +1471,7 @@ void Layout(float W, float H) {
     prompts = action ? "ENTER  OPEN      ESC  CLOSE      Q/E  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      ESC  CLOSE      Q/E  PAGE";
   prompts += ss_aspect_hud_hidden() ? "      F5  SHOW HUD" : "      F5  HIDE HUD";
   AddText(g_gfx.small, prompts, x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_LEFT, kGrey);
-  AddText(g_gfx.small, "F5  HIDE HUD      F9  FREECAM", x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_RIGHT, kGrey);
+  AddText(g_gfx.small, "F9  FREECAM      F11  SCREENSHOT", x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_RIGHT, kGrey);
 }
 
 struct Vtx {
@@ -1866,6 +1869,10 @@ void ss_menu_pad_state(int index, unsigned short buttons, float lx, float ly) {
 
 bool ss_menu_capturing() { return g_open || g_latch; }
 bool ss_menu_open() { return g_open; }
+
+void ss_menu_hook_reset(void* device) {
+  if (device) HookReset(static_cast<IDirect3DDevice9*>(device));
+}
 
 void ss_menu_request_open(const char* how) {
   if (g_open || g_failed) return;

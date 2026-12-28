@@ -981,7 +981,7 @@ Pages and rows (reviewed for players, SSPC-33):
 | GRAPHICS | ANTI-ALIASING, SHARPENING, TEXTURE FILTERING, DRAW DISTANCE, SHADOW DISTANCE, SHADOW BLENDING (`shadow_smoothing`), SHADOW FILTER (`shadow_filter`), SHADOW SOFTNESS (`shadow_softness`), POP-IN FADE (`lod_smoothing`), OPPONENT CAR DETAIL, SMOOTH GRADIENTS (`deband`), VISUAL FILTER (`visual_filter`), FILTER STRENGTH (`visual_filter_strength`), PRE-COMPILE and PRE-COMPILE ALL TRACKS (`pipeline_warmup`; only under DXVK with the record files) |
 | AUDIO | MASTER, MUSIC, EFFECTS, ENGINES, VOICE, AMBIENCE VOLUME, TRACK REVERB, REVERB AMOUNT, SOUND MIX |
 | CONTROLLER | VIBRATION, VIBRATION STRENGTH, LEFT / RIGHT STICK DEAD ZONE, TRIGGER DEAD ZONE, BUTTON ICONS, CONTROLLERS CONNECTED LATER (`pad_hotplug`) |
-| GAME | SKIP INTRO MOVIES, SKIP PRESS START (`boot_to_menu`), EXPLOSION CAMERA SHAKE (`explosion_shake`), MIRROR WORLD (`mirror_world`), SAVE BACKUPS, ONLINE SIGN-IN and ONLINE NAME (unless `online_server = off`), PC SETTINGS BUTTON IN OPTIONS (`options_prompt`) |
+| GAME | SKIP INTRO MOVIES, SKIP PRESS START (`boot_to_menu`), EXPLOSION CAMERA SHAKE (`explosion_shake`), MIRROR WORLD (`mirror_world`), SCREENSHOT (F11) (`screenshot_mode`), SAVE BACKUPS, ONLINE SIGN-IN and ONLINE NAME (unless `online_server = off`), PC SETTINGS BUTTON IN OPTIONS (`options_prompt`) |
 | ADVANCED | SMAA: USE DEPTH, SLIPSTREAM EFFECT, 3D SOUND POSITIONS, SURROUND LEVELS FIX, AUTO DUCKING, the twelve group volumes, CONTROLLER LAYER (`pad_support`), OLDER CONTROLLERS AS XBOX, IGNORE CONTROLLER IN BACKGROUND |
 | DEVELOPER (only with `menu_developer = true`) | FRAME LOG, DISPLAY LOG, AUDIO LOG, LOG BUTTONS, SLOW MOTION AT 60 (`takedown_realtime`), SCRIPTED SEQUENCES, REWIND ABOVE 60, STEERING ABOVE 60, LIGHT SOURCES TEST, and every row whose key is not in the menu's key table |
 
@@ -994,7 +994,10 @@ file that a row does not step through (`fps = native`, `frame_pacing = vrr | pre
 
 Left/right changes the value and writes the key into `splitsecond.conf` at once (the key's line replaced or appended,
 everything else kept; no A press); A/Enter only opens an action row (CALIBRATE HDR); B/Esc or F1 closes; LB/RB or Q/E
-turn the page. Live keys (`fov`, `slow_half_steps`, `takedown_realtime`, `frame_log`, `pad_rumble`, `pad_rumble_gain`, the
+turn the page. `F11` saves a lossless PNG screenshot into `screenshots\` (`src/screenshot.cpp`, `screenshot_mode = all |
+game | no_hud`; `no_hud` hides the race HUD via `aspect.cpp` for 1 frame; encoded asynchronously via WIC on a worker
+thread, HDR10 PQ back buffers decoded to sRGB). Live keys (`fov`, `slow_half_steps`, `takedown_realtime`, `frame_log`,
+`pad_rumble`, `pad_rumble_gain`, the
 dead zones, `button_prompts`, the volumes, `reverb_level`, `console_mix`, ...) act at once. A row that is read at start
 only carries a grey RESTART tag and says RESTART NEEDED once its saved value differs from the running one. Some keys
 act at once only when the part's hook was put in at start, since the menu never adds a hook: `aa`, `sharpen`, `ao`, `visual_filter`, `visual_filter_strength` and `mirror_world` when

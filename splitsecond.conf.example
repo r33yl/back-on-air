@@ -411,6 +411,12 @@ explosion_shake = game
 # (SS_MIRROR_WORLD)
 mirror_world = off
 
+# In-game PNG screenshot on F11 (saved into screenshots\ beside the DLL; HDR10 back buffers are decoded to sRGB):
+# all = everything on screen (3D + game HUD + patch overlays); game = game only (without F1/freecam/patch overlays);
+# no_hud = clean 3D scene without HUD or overlays (temporarily hides the race HUD for 1 frame). Live in
+# GAME > SCREENSHOT (F11). Default all. (SS_SCREENSHOT_MODE)
+screenshot_mode = all
+
 # Scenery mesh changes (the port's LOD SMOOTHING): off = the game's one-frame switch between an object's simple and
 # full mesh (at the mid LOD distance, and when the full mesh has streamed in); on / high = both are drawn for half a
 # second / a second with an 8x8 screen-door dither, the new one taking over pixel by pixel; scenery that the game's

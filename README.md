@@ -299,6 +299,7 @@ Live 3D LUT colour grading (COLOR page of PC SETTINGS). Replaces the game's 1024
 | `options_prompt` | `true` | The PC SETTINGS (Y) button on the game's Options screen. |
 | `explosion_shake` | `game` | Camera shake from explosions and Power Plays: `game` (on), `off`. |
 | `mirror_world` | `off` | Flips races horizontally (track, steering, Power Play icons and 3D car HUD; works in split-screen): `off`, `on`. Menus and pause stay normal. |
+| `screenshot_mode` | `all` | What `F11` saves as a lossless PNG into `screenshots\`: `all` (everything: 3D + HUD + overlays), `game` (without F1/freecam/patch overlays), `no_hud` (clean 3D scene without HUD or overlays). |
 | `unlock_all` | `false` | Every event, track, game mode and car can be picked. See [Unlocks and decals](#unlocks-and-decals). |
 | `bonus_content` | `false` | The PC cheat-code extras: Expressway, Cobretti SlipStream, the retailer cars, the Euro livery pack. |
 | `pure_decal` | `false` | The decal for owning a save of the game Pure. |
