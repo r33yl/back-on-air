@@ -728,6 +728,13 @@ void PollInputAndUpdate(HWND hwnd) {
     SetCursorHidden(false);
   }
 
+  if (ss_postfx_mirror_active()) {
+    // Mirror World flips the rendered image horizontally, so invert horizontal look, strafe, and roll to match screen space.
+    in.mouse_dx = -in.mouse_dx;
+    in.move_right = -in.move_right;
+    in.roll_dir = -in.roll_dir;
+  }
+
   const float dt = RealDt();
   g_st.Update(in, dt);
   PublishAtomicFlags(mp);

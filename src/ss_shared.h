@@ -117,6 +117,7 @@ void ss_postfx_after_update();            // postfx.cpp: after the update (and a
 void ss_postfx_after_grade();             // postfx.cpp: right after colour grade pass (before 3D car HUD / UI)
 int ss_postfx_taa_frame();                // postfx.cpp: this frame is drawn jittered for TAA: the jitter's frame number, else -1
 bool ss_postfx_mirror_controls();         // postfx.cpp: Mirror World active in an unpaused race -> flip horizontal inputs
+bool ss_postfx_mirror_active();           // postfx.cpp: Mirror World visual flip active (including while freecam paused)
 void ss_postfx_set_in_race(bool in_race, bool running);  // postfx.cpp: cInGameRunState & unpaused tick flag (Mirror World)
 // hdr.cpp: HDR output (hdr, hdr_ready; nothing at all when both are off). docs/plan-hdr.md.
 void ss_hdr_start();                      // reads the keys; also starts the probe (hdr_probe.cpp)

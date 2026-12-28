@@ -4208,6 +4208,7 @@ int ss_postfx_taa_frame() { return g_jit.on ? static_cast<int>(g_taa.seq & 0x7FF
 
 // pad.cpp / menu.cpp: true while Mirror World is active in an unpaused race so horizontal inputs match the flipped screen.
 bool ss_postfx_mirror_controls() { return g_mirror && g_r.decl != nullptr && g_in_race != 0 && g_race_running != 0; }
+bool ss_postfx_mirror_active() { return g_mirror && g_r.mirror_ps != nullptr && g_in_race != 0; }
 
 // patch.cpp: called every update with whether the game is in cInGameRunState and whether race ticks are advancing.
 void ss_postfx_set_in_race(bool in_race, bool running) {
