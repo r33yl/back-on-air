@@ -746,7 +746,7 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
 )";
 
 // Anisotropic Kuwahara oil-painting filter (after Kyprianidis et al., 2009):
-// 1) Structure tensor from RGB Sobel gradients -> (E, F, G) in A16B16G16R16F.
+// 1) Structure tensor from RGB Sobel gradients -> (E, F, G) in half-res A16B16G16R16F.
 const char kKuwaharaTensorPs[] = R"(
 sampler2D src : register(s0);
 float4 texel : register(c0);
@@ -765,28 +765,26 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
   return float4(dot(gx, gx), dot(gx, gy), dot(gy, gy), 1.0);
 }
 )";
-// 2a) Horizontal 7-tap Gaussian blur of the structure tensor.
+// 2a) Horizontal 5-tap bilinear Gaussian blur of the structure tensor (exact equivalent of 7-tap Gaussian).
 const char kKuwaharaBlurXPs[] = R"(
 sampler2D src : register(s0);
 float4 stepv : register(c0);
 float4 main(float2 uv : TEXCOORD0) : COLOR {
   float2 s = stepv.xy;
   float3 c = tex2Dlod(src, float4(uv, 0.0, 0.0)).rgb * 0.21610;
-  c += (tex2Dlod(src, float4(uv - s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + s, 0.0, 0.0)).rgb) * 0.19071;
-  c += (tex2Dlod(src, float4(uv - 2.0 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 2.0 * s, 0.0, 0.0)).rgb) * 0.13108;
+  c += (tex2Dlod(src, float4(uv - 1.40735 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 1.40735 * s, 0.0, 0.0)).rgb) * 0.32179;
   c += (tex2Dlod(src, float4(uv - 3.0 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 3.0 * s, 0.0, 0.0)).rgb) * 0.07016;
   return float4(c, 1.0);
 }
 )";
-// 2b) Vertical 7-tap Gaussian blur + eigendecomposition -> (tangent.x, tangent.y, anisotropy, 1).
+// 2b) Vertical 5-tap bilinear Gaussian blur + eigendecomposition -> (tangent.x, tangent.y, anisotropy, 1).
 const char kKuwaharaBlurYPs[] = R"(
 sampler2D src : register(s0);
 float4 stepv : register(c0);
 float4 main(float2 uv : TEXCOORD0) : COLOR {
   float2 s = stepv.xy;
   float3 sum = tex2Dlod(src, float4(uv, 0.0, 0.0)).rgb * 0.21610;
-  sum += (tex2Dlod(src, float4(uv - s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + s, 0.0, 0.0)).rgb) * 0.19071;
-  sum += (tex2Dlod(src, float4(uv - 2.0 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 2.0 * s, 0.0, 0.0)).rgb) * 0.13108;
+  sum += (tex2Dlod(src, float4(uv - 1.40735 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 1.40735 * s, 0.0, 0.0)).rgb) * 0.32179;
   sum += (tex2Dlod(src, float4(uv - 3.0 * s, 0.0, 0.0)).rgb + tex2Dlod(src, float4(uv + 3.0 * s, 0.0, 0.0)).rgb) * 0.07016;
   float E = sum.x, F = sum.y, G = sum.z;
   float d = sqrt(max((E - G) * (E - G) + 4.0 * F * F, 0.0));
@@ -800,8 +798,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
   return float4(t.x, t.y, A, 1.0);
 }
 )";
-// 3) 8-sector polynomial Anisotropic Kuwahara oil-painting filter with subtle impasto relief, specular/fire pop,
-// delicate directional canvas grain, and restrained Split/Second box-art colour grade (ps_3_0, no dynamic array indexing).
+// 3) Full-res 8-sector polynomial Anisotropic Kuwahara oil-painting filter (R = 4, 9x9 kernel, ps_3_0, no dynamic indexing)
+// with crisp stroke separation, subtle impasto relief, specular/fire pop, directional canvas grain, and poster grade.
 // c0 = (step_u, step_v, aniso_gain, eps_scaled), c1 = (dither_step, has_depth, strength, res_scale).
 const char kKuwaharaPs[] = R"(
 sampler2D src : register(s0);
@@ -821,57 +819,66 @@ float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
   float sg = max((sq) * invw - dot(mn, mn), 0.0); \
   float d = sg * 100.0 + (eps); \
   float d2 = d * d; \
-  float w = 1.0 / (d2 * d2); \
+  float w = 1.0 / max(d2 * d2 * d2, 1e-12); \
   outc += float4(mn * w, w); \
 }
 float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
   float s = p1.z;
   float3 tf = tex2Dlod(tfm, float4(uv, 0.0, 0.0)).rgb;
-  float ct = tf.x, st = tf.y, A = tf.z;
+  float2 tdir = tf.xy;
+  float tlen = length(tdir);
+  tdir = (tlen > 1e-5) ? (tdir / tlen) : float2(1.0, 0.0);
+  float ct = tdir.x, st = tdir.y, A = saturate(tf.z);
   float z_boost = 1.0;
   if (p1.y > 0.5) {
     float z = -log2(max(1.0 - tex2Dlod(depth_tex, float4(uv, 0.0, 0.0)).r, 1e-7));
     z_boost = lerp(1.0, 1.25, smoothstep(2.5, 8.5, z));
   }
   float2 step_uv = p0.xy * z_boost;
-  float sx = 0.2;
-  float sy = 0.2 * (1.0 + p0.z * A);
-  float4 m0 = 0, m1 = 0, m2 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0;
-  float4 sq03 = 0, sq47 = 0;
+  float sx = 0.25;
+  float sy = 0.25 * (1.0 + p0.z * A);
+  float4 M = float4(ct * sx, st * sx, -st * sy, ct * sy);
   const float zeta = 0.55;
   const float eta = 2.514;
+
+  float4 m0 = 0, m1 = 0, m2 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0;
+  float4 sq03 = 0, sq47 = 0;
+  // Tight disk bounds (x^2 + y^2 <= 16): since sx = 0.25 and sy >= 0.25, all 32 corner points outside this disk
+  // always satisfy r2 > 1.0 for every orientation/anisotropy. Cuts loop iterations from 81 to 49 with identical output.
   [loop]
-  for (int y = -5; y <= 5; ++y) {
+  for (int y = -4; y <= 4; ++y) {
+    int ay = abs(y);
+    int xlim = (ay == 0) ? 4 : (ay <= 2 ? 3 : (ay == 3 ? 2 : 0));
+    float fy = (float)y;
+    float vx_y = fy * M.y;
+    float vy_y = fy * M.w;
+    float uv_y = uv.y + fy * step_uv.y;
     [loop]
-    for (int x = -5; x <= 5; ++x) {
+    for (int x = -xlim; x <= xlim; ++x) {
       float fx = (float)x;
-      float fy = (float)y;
-      float vx = ( ct * fx + st * fy) * sx;
-      float vy = (-st * fx + ct * fy) * sy;
+      float vx = fx * M.x + vx_y;
+      float vy = fx * M.z + vy_y;
       float r2 = vx * vx + vy * vy;
       if (r2 <= 1.0) {
-        float3 c = tex2Dlod(src, float4(uv + float2(fx, fy) * step_uv, 0.0, 0.0)).rgb;
+        float3 c = tex2Dlod(src, float4(uv.x + fx * step_uv.x, uv_y, 0.0, 0.0)).rgb;
         float c2 = dot(c, c);
-        float g = exp(-1.5 * r2);
+        float g = 1.0 - 0.53 * r2;
+        g *= g;
         float vxx = zeta - eta * vx * vx;
         float vyy = zeta - eta * vy * vy;
-        float z0 = max(0.0,  vy + vxx); float w0 = z0 * z0 * g;
-        float z2 = max(0.0, -vx + vyy); float w2 = z2 * z2 * g;
-        float z4 = max(0.0, -vy + vxx); float w4 = z4 * z4 * g;
-        float z6 = max(0.0,  vx + vyy); float w6 = z6 * z6 * g;
         float rx = 0.70710678 * (vx - vy);
         float ry = 0.70710678 * (vx + vy);
         float rxx = zeta - eta * rx * rx;
         float ryy = zeta - eta * ry * ry;
-        float z1 = max(0.0,  ry + rxx); float w1 = z1 * z1 * g;
-        float z3 = max(0.0, -rx + ryy); float w3 = z3 * z3 * g;
-        float z5 = max(0.0, -ry + rxx); float w5 = z5 * z5 * g;
-        float z7 = max(0.0,  rx + ryy); float w7 = z7 * z7 * g;
+        float4 z03 = max(0.0, float4( vy + vxx,  ry + rxx, -vx + vyy, -rx + ryy));
+        float4 z47 = max(0.0, float4(-vy + vxx, -ry + rxx,  vx + vyy,  rx + ryy));
+        float4 w03 = z03 * z03 * g;
+        float4 w47 = z47 * z47 * g;
         float4 c1 = float4(c, 1.0);
-        m0 += c1 * w0; m1 += c1 * w1; m2 += c1 * w2; m3 += c1 * w3;
-        m4 += c1 * w4; m5 += c1 * w5; m6 += c1 * w6; m7 += c1 * w7;
-        sq03 += float4(w0, w1, w2, w3) * c2;
-        sq47 += float4(w4, w5, w6, w7) * c2;
+        m0 += c1 * w03.x; m1 += c1 * w03.y; m2 += c1 * w03.z; m3 += c1 * w03.w;
+        m4 += c1 * w47.x; m5 += c1 * w47.y; m6 += c1 * w47.z; m7 += c1 * w47.w;
+        sq03 += w03 * c2;
+        sq47 += w47 * c2;
       }
     }
   }
@@ -1554,7 +1561,7 @@ struct Res {
   IDirect3DPixelShader9* ao_gtao_ps = nullptr;    // GTAO (half-res)
   IDirect3DPixelShader9* ao_blur_ps = nullptr;    // separable bilateral blur (half-res)
   IDirect3DPixelShader9* ao_comp_ps = nullptr;    // bilateral upsample + linear-light composite (full-res)
-  IDirect3DPixelShader9* kuw_tensor_ps = nullptr; // Anisotropic Kuwahara: structure tensor, separable blur, filter
+  IDirect3DPixelShader9* kuw_tensor_ps = nullptr;  // Anisotropic Kuwahara: structure tensor, separable blur, filter
   IDirect3DPixelShader9* kuw_blurx_ps = nullptr;
   IDirect3DPixelShader9* kuw_blury_ps = nullptr;
   IDirect3DPixelShader9* kuw_ps = nullptr;
@@ -1579,7 +1586,7 @@ struct Res {
   IDirect3DTexture9* ao_a = nullptr;      // half-res AO + linear depth (ping-pong)
   IDirect3DTexture9* ao_b = nullptr;
   IDirect3DTexture9* ao_scene = nullptr;  // full-res scene with AO applied, when AA or sharpen follows
-  IDirect3DTexture9* kuw_t0 = nullptr;  // Anisotropic Kuwahara: structure tensor / orientation (A16B16G16R16F)
+  IDirect3DTexture9* kuw_t0 = nullptr;  // Anisotropic Kuwahara: half-res tensor / orientation (A16B16G16R16F)
   IDirect3DTexture9* kuw_t1 = nullptr;
   IDirect3DStateBlock9* sb = nullptr;
 } g_r;
@@ -1781,8 +1788,8 @@ std::shared_ptr<SsShaderJob> Submit(const Mode& m) {
     j->Add(kKuwaharaTensorPs, "main", "ps_3_0", kOptimise3);
     j->Add(kKuwaharaBlurXPs, "main", "ps_3_0", kOptimise3);
     j->Add(kKuwaharaBlurYPs, "main", "ps_3_0", kOptimise3);
-    // O1 avoids a 2-3 s pipeline/SPIR-V compilation stall on first enable for the loop shader.
-    j->Add(kKuwaharaPs, "main", "ps_3_0", 1u << 14);
+    // O3 optimizes the loop well and is cached to disk in shader-cache\ after the first compile (~0.5 s).
+    j->Add(kKuwaharaPs, "main", "ps_3_0", kOptimise3);
   } else if (m.vf == VF_NOIR_RED) {
     j->Add(kNoirRedPs, "main", "ps_3_0", kOptimise3);
   } else if (m.vf == VF_OLD_FILM) {
@@ -2052,10 +2059,11 @@ bool EnsureTargets(IDirect3DDevice9* d, UINT w, UINT h, D3DFORMAT f) {
     if (said++ < 3) ss_log("[postfx] the targets could not be made at %ux%u (format %d); this frame is left as it is", w, h, f);
     return false;
   }
-  // Anisotropic Kuwahara needs signed FP16 render targets; if an old GPU lacks them, skip oil_paint without breaking AA/sharpen.
+  // Anisotropic Kuwahara uses half-res FP16 targets for the blurred structure tensor, then full-res 9x9 Kuwahara.
   if (oil) {
-    if (!MakeTarget(d, w, h, D3DFMT_A16B16G16R16F, &g_r.kuw_t0) ||
-        !MakeTarget(d, w, h, D3DFMT_A16B16G16R16F, &g_r.kuw_t1)) {
+    const UINT kw = w > 1 ? (w + 1) / 2 : 1, kh = h > 1 ? (h + 1) / 2 : 1;
+    if (!MakeTarget(d, kw, kh, D3DFMT_A16B16G16R16F, &g_r.kuw_t0) ||
+        !MakeTarget(d, kw, kh, D3DFMT_A16B16G16R16F, &g_r.kuw_t1)) {
       SafeRelease(g_r.kuw_t0);
       SafeRelease(g_r.kuw_t1);
       static bool said_oil = false;
@@ -2079,8 +2087,9 @@ struct Vertex {
   float x, y, z, w, u, v;
 };
 
-// One full-screen pass into `target` of size tw x th; the quad is moved by half a pixel so texel centres meet pixel centres.
-void PassSized(IDirect3DDevice9* d, IDirect3DSurface9* target, UINT tw, UINT th, IDirect3DVertexShader9* vs, IDirect3DPixelShader9* ps) {
+// One full-screen pass into `target` of size tw x th; half-texel shift aligns texel centres with pixel centres.
+void PassSized(IDirect3DDevice9* d, IDirect3DSurface9* target, UINT tw, UINT th, IDirect3DVertexShader9* vs,
+               IDirect3DPixelShader9* ps) {
   d->SetRenderTarget(0, target);  // also sets the viewport to the whole target
   d->SetVertexShader(vs);
   d->SetPixelShader(ps);
@@ -3226,28 +3235,31 @@ void RunVisualFilter(IDirect3DDevice9* d, IDirect3DTexture9* cur_tex, IDirect3DS
     Pass(d, vf_out, g_r.quad_vs, g_r.vf_ps);
     if (depth) Sampler(d, 1, nullptr, false);
   } else if (g_vf == VF_OIL) {
-    const float step = (0.80f + 1.15f * s) * res_scale;
+    // Half-res structure tensor (3 passes) + full-res 9x9 Kuwahara with the original dense step (no distant aliasing,
+    // crisp 1-px stroke boundaries, ~1.7-2x lighter than 11x11).
+    const UINT kw = g_r.w > 1 ? (g_r.w + 1) / 2 : 1, kh = g_r.h > 1 ? (g_r.h + 1) / 2 : 1;
+    const float step = (0.88f + 1.24f * s) * res_scale;
     const float blur_scale = (1.3f + 2.0f * s) * res_scale;
-    const float aniso_gain = 1.1f + 1.0f * s;
-    const float eps_scaled = 0.18f * (1.0f - s) + 0.055f * s;
+    const float aniso_gain = 1.25f + 1.05f * s;
+    const float eps_scaled = 0.06f * (1.0f - s) + 0.015f * s;
     const float t_step[4] = {texel[0] * res_scale, texel[1] * res_scale, 0.0f, 0.0f};
     d->SetPixelShaderConstantF(0, t_step, 1);
     Sampler(d, 0, cur_tex, true);
-    Pass(d, kuw0, g_r.quad_vs, g_r.kuw_tensor_ps);
+    PassSized(d, kuw0, kw, kh, g_r.quad_vs, g_r.kuw_tensor_ps);
     const float bx[4] = {texel[0] * blur_scale, 0.0f, 0.0f, 0.0f};
     d->SetPixelShaderConstantF(0, bx, 1);
     Sampler(d, 0, g_r.kuw_t0, true);
-    Pass(d, kuw1, g_r.quad_vs, g_r.kuw_blurx_ps);
+    PassSized(d, kuw1, kw, kh, g_r.quad_vs, g_r.kuw_blurx_ps);
     const float by[4] = {0.0f, texel[1] * blur_scale, 0.0f, 0.0f};
     d->SetPixelShaderConstantF(0, by, 1);
     Sampler(d, 0, g_r.kuw_t1, true);
-    Pass(d, kuw0, g_r.quad_vs, g_r.kuw_blury_ps);
+    PassSized(d, kuw0, kw, kh, g_r.quad_vs, g_r.kuw_blury_ps);
     const float kp0[4] = {texel[0] * step, texel[1] * step, aniso_gain, eps_scaled};
     const float kp1[4] = {dith, depth ? 1.0f : 0.0f, s, res_scale};
     d->SetPixelShaderConstantF(0, kp0, 1);
     d->SetPixelShaderConstantF(1, kp1, 1);
     Sampler(d, 0, cur_tex, true);
-    Sampler(d, 1, g_r.kuw_t0, false);
+    Sampler(d, 1, g_r.kuw_t0, true);
     if (depth) Sampler(d, 2, depth, false);
     Pass(d, vf_out, g_r.quad_vs, g_r.kuw_ps);
     Sampler(d, 1, nullptr, false);
