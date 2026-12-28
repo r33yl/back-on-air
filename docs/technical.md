@@ -806,7 +806,7 @@ Scaleform display at all is filtered whole at the device's `EndScene` (no UI on 
 * `comic`: depth (`INTZ`) + luma Sobel ink outlines with soft luminance cel-shading and vivid colour boost.
 * `halftone`: Spider-Verse / pop-art 30-degree rotated colour dot screen on vivid comic colour.
 * `sketch`: warm paper texture, depth (`INTZ`) + luma Sobel ink outlines, and 3-layer procedural diagonal cross-hatching in shadows.
-* `oil_paint`: 4-pass Anisotropic Kuwahara (after Kyprianidis et al., 2009) — RGB Sobel structure tensor in `A16B16G16R16F`, separable 7-tap Gaussian blur + eigendecomposition, and 8-sector polynomial Kuwahara (`R = 5`, scale-invariant variance weighting, resolution-scaled stroke step) with subtle impasto relief, specular/fire pop, delicate directional canvas grain, and a restrained box-art colour grade.
+* `oil_paint`: 4-pass Anisotropic Kuwahara (after Kyprianidis et al., 2009) — half-res RGB Sobel structure tensor in `A16B16G16R16F`, separable 5-tap bilinear Gaussian blur (exact 7-tap equivalent) + eigendecomposition, and full-res 8-sector polynomial Kuwahara (`R = 4`, tight 49-point disk, scale-invariant variance weighting, resolution-scaled stroke step) with subtle impasto relief, specular/fire pop, delicate directional canvas grain, and a restrained box-art colour grade.
 * `noir_red`: high-contrast monochrome preserving saturated reds and fiery oranges (brake lights, flames, explosions), with subtle vignette and grain.
 * `old_film`: 1920s sepia with projector flicker, gate weave, hairline vertical scratches, dust specks and oval vignette.
 * `crt`: gentle barrel curvature, edge RGB convergence, 420-line scanlines, aperture grille triad mask, subtle animated RF static, and phosphor brightness lift.
