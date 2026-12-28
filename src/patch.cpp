@@ -2747,12 +2747,12 @@ uint32_t ENTRY StepReplacement(void* self) {
     g_tl_units = 1.0;
     ss_aspect_after_update();
     ss_freecam_after_update();
-    const bool in_race = self == reinterpret_cast<void*>(ss_addr(kStates[5].obj));
+    const bool in_race = self == reinterpret_cast<void*>(static_cast<uintptr_t>(kStates[5].obj));
     bool race_running = false;
     if (in_race) {
       static uint32_t last_ticks = 0;
       static int stale_frames = 99;
-      const uintptr_t ctrl = Rd(ss_addr(kController));
+      const uintptr_t ctrl = Rd(kController);
       if (ctrl && Readable(ctrl, kCtrlTickCount + 4)) {
         const uint32_t t = Rd(ctrl + kCtrlTickCount);
         if (t != last_ticks) {

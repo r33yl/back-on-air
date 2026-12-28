@@ -119,7 +119,7 @@ constexpr AddrRow kAddrMap[] = {
     {0x00534630, 0x00534A60, 0x00534600},  // postfx.cpp:88
     {0x00535080, 0x005355B0, 0x00535050},  // postfx.cpp:86
     {0x00558880, 0x00558CB0, 0x00558850},  // patch.cpp:272
-    {0x0055E740, 0x0055EB80, 0x0055E730},  // postfx.cpp: Mirror World Power Play icon draw (sig-verified +-0x400)
+    {0x0055E740, 0x0055EB30, 0x0055E730},  // postfx.cpp: Mirror World Power Play icon draw (sig-verified +-0x400)
     {0x005649C0, 0x00564E30, 0x005649D0},  // postfx.cpp: Hud::cInfoBarComponent::Render3D (verified from .rdata)
     {0x00568080, 0x00568480, 0x00568090},  // postfx.cpp: Hud::cPowerBarComponent::Render3D (verified from .rdata)
     {0x0056988D, 0x00569C8D, 0x0056989D},  // postfx.cpp: Hud::cPlayerNames quad X-anchor (sig-verified +-0x400)
