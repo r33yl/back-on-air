@@ -1346,6 +1346,7 @@ void Layout(float W, float H) {
   else
     prompts = action ? "ENTER  OPEN      ESC  CLOSE      Q/E  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      ESC  CLOSE      Q/E  PAGE";
   AddText(g_gfx.small, prompts, x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_LEFT, kGrey);
+  AddText(g_gfx.small, "F9  FREECAM", x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_RIGHT, kGrey);
 }
 
 struct Vtx {
