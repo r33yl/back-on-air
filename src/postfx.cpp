@@ -3529,13 +3529,25 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
       aa_done = TaaResolve(d, g_r.mid, depth, after_aa ? nullptr : f, timed, &aa_tex);
     }
     IDirect3DTexture9* cur_tex = !aa_done ? scene_in : aa_tex ? aa_tex : g_r.mid;
+    // Run depth-using / horizontally-symmetric under-HUD filters BEFORE Mirror World so they sample un-mirrored
+    // colour & depth in the same coordinate space; MATRIX runs AFTER Mirror World so its glyphs stay readable.
+    const bool vf_before_mirror = vf_run && g_vf != VF_MATRIX;
+    const bool vf_after_mirror = vf_run && g_vf == VF_MATRIX;
+    if (vf_before_mirror) {
+      const bool more = do_mirror || g_sharpen > 0.0f;
+      IDirect3DSurface9* vf_out = !more ? f : (cur_tex == g_r.mid ? copy : mid);
+      const float dith = !more ? DitherStep(f) : 0.0f;
+      RunVisualFilter(d, cur_tex, vf_out, depth, kuw0, kuw1, dith);
+      if (more) cur_tex = (vf_out == copy) ? g_r.copy : g_r.mid;
+    }
     if (do_mirror) {
-      IDirect3DSurface9* mir_out = (vf_run || g_sharpen > 0.0f) ? (cur_tex == g_r.copy ? mid : copy) : f;
+      const bool more = vf_after_mirror || g_sharpen > 0.0f;
+      IDirect3DSurface9* mir_out = more ? (cur_tex == g_r.copy ? mid : copy) : f;
       Sampler(d, 0, cur_tex, false);
       Pass(d, mir_out, g_r.quad_vs, g_r.mirror_ps);
-      cur_tex = mir_out == mid ? g_r.mid : g_r.copy;
+      if (more) cur_tex = (mir_out == mid) ? g_r.mid : g_r.copy;
     }
-    if (vf_run) {
+    if (vf_after_mirror) {
       IDirect3DSurface9* vf_out = g_sharpen <= 0.0f ? f : (cur_tex == g_r.mid ? copy : mid);
       const float dith = g_sharpen <= 0.0f ? DitherStep(f) : 0.0f;
       RunVisualFilter(d, cur_tex, vf_out, depth, kuw0, kuw1, dith);
@@ -3611,7 +3623,8 @@ bool ApplyFilterOverHud(IDirect3DDevice9* d, IDirect3DSurface9* f) {
   if (ok) {
     for (DWORD i = 0; i < nrt; ++i) d->GetRenderTarget(i, &rt[i]);
     d->GetDepthStencilSurface(&ds);
-    if (g_vf == VF_THERMAL || g_vf == VF_PSYCHEDELIC || g_vf == VF_TRON) depth = DepthFor(ds, g_r.w, g_r.h);
+    if (!(g_mirror && g_in_race != 0) && (g_vf == VF_THERMAL || g_vf == VF_PSYCHEDELIC || g_vf == VF_TRON))
+      depth = DepthFor(ds, g_r.w, g_r.h);
     ok = SUCCEEDED(d->StretchRect(f, nullptr, copy, nullptr, D3DTEXF_NONE));
   }
   if (ok) {
