@@ -1468,7 +1468,7 @@ void Layout(float W, float H) {
     prompts = action ? "ENTER  OPEN      ESC  CLOSE      Q/E  PAGE" : "LEFT/RIGHT  CHANGE (SAVED AT ONCE)      ESC  CLOSE      Q/E  PAGE";
   prompts += ss_aspect_hud_hidden() ? "      F5  SHOW HUD" : "      F5  HIDE HUD";
   AddText(g_gfx.small, prompts, x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_LEFT, kGrey);
-  AddText(g_gfx.small, "F9  FREECAM", x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_RIGHT, kGrey);
+  AddText(g_gfx.small, "F5  HIDE HUD      F9  FREECAM", x0 + pad, fy + 4 * u, inner, foot - 8 * u, mid | DT_RIGHT, kGrey);
 }
 
 struct Vtx {
