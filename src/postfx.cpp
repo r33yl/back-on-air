@@ -2443,18 +2443,36 @@ bool g_probe_on = false;
 // camera at the start of the upload gets the offset: x += jx * w, y += jy * w (a copy is passed on; the game's
 // memory is not written). Both layouts the title uploads are known: the matrix's columns in the registers (c4, c8,
 // c33, c75: register 0 += jx * register 3, register 1 += jy * register 3) and its rows (c64).
-// Mirror World: flips the X screen coordinate of Power Play icons & world markers (0x55E740, ppicon.cpp).
-// Prologue of 0x55E740 (6 bytes): 8B 15 08 47 D6 00 (mov edx, [0xD64708]); arg5 [esp+0x14] = const float pos[2].
+// Mirror World: flips the X screen coordinate of Power Play icons & world markers (0x55E740 EN, ppicon.cpp).
+// Prologue (6 bytes): 8B 15 <kRenderer> (mov edx, [kRenderer]); arg5 [esp+0x14] = const float pos[2].
 float g_mirror_icon_pos[2] = {};
+uint32_t g_mirror_icon_renderer_va = 0;
+uint32_t g_mirror_icon_ret = 0;
 bool g_mirror_icon_hooked = false;
+
+uintptr_t FindSigNear(uintptr_t hint, const uint8_t* sig, size_t n, size_t radius) {
+  if (!hint) return 0;
+  if (Readable(hint, n) && memcmp(reinterpret_cast<const void*>(hint), sig, n) == 0) return hint;
+  const uintptr_t lo = hint > radius ? hint - radius : 0x401000;
+  const uintptr_t hi = hint + radius;
+  if (!Readable(lo, hi - lo + n)) return 0;
+  const uint8_t* base = reinterpret_cast<const uint8_t*>(lo);
+  const size_t span = hi - lo;
+  for (size_t i = 0; i <= span; ++i) {
+    if (base[i] == sig[0] && memcmp(base + i, sig, n) == 0) return lo + i;
+  }
+  return 0;
+}
 
 extern "C" const float* __stdcall ss_mirror_flip_icon_pos(const float* pos) {
   if (!pos || !g_mirror || !g_in_race) return pos;
-  const uintptr_t r_va = ss_addr(kRenderer);
-  const uintptr_t r = (r_va && Readable(r_va, 4)) ? Rd(r_va) : 0;
-  if (!r || !Readable(r + 0x30, 4)) return pos;
-  int w = static_cast<int>(Rd(r + 0x30));
-  if (Readable(0xD0F7E8, 4) && Rd(0xD0F7E8) == 3) w *= 2;  // Quality Very High doubles the frame buffer (ppicon.cpp)
+  int w = static_cast<int>(g_r.w);  // final target width (already 2*W on Very High)
+  if (w <= 0 || w >= 32768) {
+    const uintptr_t r_va = ss_addr(kRenderer);
+    const uintptr_t r = (r_va && Readable(r_va, 4)) ? Rd(r_va) : 0;
+    if (!r || !Readable(r + 0x30, 4)) return pos;
+    w = static_cast<int>(Rd(r + 0x30));
+  }
   if (w <= 0 || w >= 32768) return pos;
   g_mirror_icon_pos[0] = static_cast<float>(w) - pos[0];
   g_mirror_icon_pos[1] = pos[1];
@@ -2471,39 +2489,50 @@ __attribute__((naked)) void MirrorIconStub() {
       "movl %%eax, 0x38(%%esp)\n"
       "popal\n"
       "popfl\n"
-      "movl 0x00D64708, %%edx\n"
-      "pushl $0x0055E746\n"
+      "movl %0, %%edx\n"
+      "movl (%%edx), %%edx\n"
+      "pushl %1\n"
       "ret\n"
-      ::: "memory");
+      :: "m"(g_mirror_icon_renderer_va), "m"(g_mirror_icon_ret)
+      : "memory");
 }
 
 void HookMirrorIcons() {
   if (g_mirror_icon_hooked) return;
   g_mirror_icon_hooked = true;
-  constexpr uintptr_t kSite = 0x55E740;
-  static const uint8_t kSig[12] = {0x8B, 0x15, 0x08, 0x47, 0xD6, 0x00, 0x8B, 0x42, 0x30, 0x8B, 0x52, 0x34};
-  if (!Readable(kSite, sizeof kSig) || memcmp(reinterpret_cast<const void*>(kSite), kSig, sizeof kSig) != 0) {
-    ss_log("[postfx] 0x55E740 is not the known build; Power Play icons will not be mirrored in Mirror World");
+  const uintptr_t rend_va = ss_addr(kRenderer);
+  const uintptr_t hint = ss_addr(0x55E740);
+  if (!rend_va || !hint) return;
+  uint8_t sig[12] = {0x8B, 0x15, 0, 0, 0, 0, 0x8B, 0x42, 0x30, 0x8B, 0x52, 0x34};
+  const uint32_t r32 = static_cast<uint32_t>(rend_va);
+  memcpy(sig + 2, &r32, 4);
+  const uintptr_t site = FindSigNear(hint, sig, sizeof sig, 0x400);
+  if (!site) {
+    ss_log("[postfx] Power Play icon draw (hint 0x%08X) not found; Power Play icons will not be mirrored in Mirror World",
+           static_cast<unsigned>(hint));
     return;
   }
+  g_mirror_icon_renderer_va = r32;
+  g_mirror_icon_ret = static_cast<uint32_t>(site + 6);
   DWORD old = 0;
-  if (!VirtualProtect(reinterpret_cast<void*>(kSite), 6, PAGE_EXECUTE_READWRITE, &old)) return;
-  uint8_t* p = reinterpret_cast<uint8_t*>(kSite);
-  const int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&MirrorIconStub) - (kSite + 5));
+  if (!VirtualProtect(reinterpret_cast<void*>(site), 6, PAGE_EXECUTE_READWRITE, &old)) return;
+  uint8_t* p = reinterpret_cast<uint8_t*>(site);
+  const int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&MirrorIconStub) - (site + 5));
   p[0] = 0xE9;
   memcpy(p + 1, &rel, 4);
   p[5] = 0x90;
   DWORD dummy = 0;
-  VirtualProtect(reinterpret_cast<void*>(kSite), 6, old, &dummy);
-  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(kSite), 6);
-  ss_log("[postfx] Power Play icon draw (0x55E740) hooked for Mirror World X-flip");
+  VirtualProtect(reinterpret_cast<void*>(site), 6, old, &dummy);
+  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(site), 6);
+  ss_log("[postfx] Power Play icon draw (0x%08X) hooked for Mirror World X-flip", static_cast<unsigned>(site));
 }
 
 // Mirror World: player name tags (PLAYER 1 / PLAYER 2 in split-screen, gamertags in online) in Hud::cPlayerNames
-// (0x56988D). At 0x56988D (7 bytes: 0F 28 E9 F3 0F 5C EE = movaps xmm5, xmm1; subss xmm5, xmm6), xmm1 holds the
+// (0x56988D EN). At site (7 bytes: 0F 28 E9 F3 0F 5C EE = movaps xmm5, xmm1; subss xmm5, xmm6), xmm1 holds the
 // right-aligned anchor in viewport NDC [-1..1] and xmm6 holds the full texture quad width. Negating xmm1
 // (xmm1 = -xmm1) before computing left = xmm1 - xmm6 mirrors the anchor around NDC X = 0 while keeping the text
 // right-aligned over the mirrored car (and also mirrors the VOIP icon anchored to [esp+0x84]).
+uint32_t g_mirror_names_ret = 0;
 bool g_mirror_names_hooked = false;
 
 __attribute__((naked)) void MirrorPlayerNameStub() {
@@ -2520,33 +2549,36 @@ __attribute__((naked)) void MirrorPlayerNameStub() {
       "movaps %%xmm1, %%xmm5\n"
       "subss %%xmm6, %%xmm5\n"
       "popfl\n"
-      "pushl $0x00569894\n"
+      "pushl %2\n"
       "ret\n"
-      :: "m"(g_mirror_flag), "m"(g_in_race)
+      :: "m"(g_mirror_flag), "m"(g_in_race), "m"(g_mirror_names_ret)
       : "memory");
 }
 
 void HookMirrorPlayerNames() {
   if (g_mirror_names_hooked) return;
   g_mirror_names_hooked = true;
-  constexpr uintptr_t kSite = 0x56988D;
+  const uintptr_t hint = ss_addr(0x56988D);
   static const uint8_t kSig[10] = {0x0F, 0x28, 0xE9, 0xF3, 0x0F, 0x5C, 0xEE, 0x0F, 0x28, 0xF2};
-  if (!Readable(kSite, sizeof kSig) || memcmp(reinterpret_cast<const void*>(kSite), kSig, sizeof kSig) != 0) {
-    ss_log("[postfx] 0x56988D is not the known build; player name tags will not be mirrored in Mirror World");
+  const uintptr_t site = FindSigNear(hint, kSig, sizeof kSig, 0x400);
+  if (!site) {
+    ss_log("[postfx] player name tag quad (hint 0x%08X) not found; player name tags will not be mirrored in Mirror World",
+           static_cast<unsigned>(hint));
     return;
   }
+  g_mirror_names_ret = static_cast<uint32_t>(site + 7);
   DWORD old = 0;
-  if (!VirtualProtect(reinterpret_cast<void*>(kSite), 7, PAGE_EXECUTE_READWRITE, &old)) return;
-  uint8_t* p = reinterpret_cast<uint8_t*>(kSite);
-  const int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&MirrorPlayerNameStub) - (kSite + 5));
+  if (!VirtualProtect(reinterpret_cast<void*>(site), 7, PAGE_EXECUTE_READWRITE, &old)) return;
+  uint8_t* p = reinterpret_cast<uint8_t*>(site);
+  const int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&MirrorPlayerNameStub) - (site + 5));
   p[0] = 0xE9;
   memcpy(p + 1, &rel, 4);
   p[5] = 0x90;
   p[6] = 0x90;
   DWORD dummy = 0;
-  VirtualProtect(reinterpret_cast<void*>(kSite), 7, old, &dummy);
-  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(kSite), 7);
-  ss_log("[postfx] player name tag quad (0x56988D) hooked for Mirror World X-flip");
+  VirtualProtect(reinterpret_cast<void*>(site), 7, old, &dummy);
+  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(site), 7);
+  ss_log("[postfx] player name tag quad (0x%08X) hooked for Mirror World X-flip", static_cast<unsigned>(site));
 }
 
 // Mirror World: 3D car HUD quads behind the bumper (Hud::cInfoBarComponent::Render3D at vtable slot 0xBD06FC ->
@@ -2641,23 +2673,24 @@ void __attribute__((thiscall, force_align_arg_pointer)) PowerBarRender3DHook(uin
 void HookMirrorCarHud() {
   if (g_mirror_carhud_hooked) return;
   g_mirror_carhud_hooked = true;
-  constexpr uintptr_t kInfoSlot = 0xBD06FC, kInfoOrig = 0x5649C0;
-  constexpr uintptr_t kPowerSlot = 0xBD0FE8, kPowerOrig = 0x568080;
+  const uintptr_t kInfoSlot = ss_addr(0xBD06FC), kInfoOrig = ss_addr(0x5649C0);
+  const uintptr_t kPowerSlot = ss_addr(0xBD0FE8), kPowerOrig = ss_addr(0x568080);
   static const uint8_t kInfoSig[4] = {0x83, 0xEC, 0x48, 0x56};
   static const uint8_t kPowerSig[4] = {0x83, 0xEC, 0x40, 0x56};
   bool ok_info = false, ok_power = false;
-  if (Readable(kInfoSlot, 4) && Rd(kInfoSlot) == kInfoOrig && Readable(kInfoOrig, 4) &&
+  if (kInfoSlot && kInfoOrig && Readable(kInfoSlot, 4) && Rd(kInfoSlot) == kInfoOrig && Readable(kInfoOrig, 4) &&
       memcmp(reinterpret_cast<const void*>(kInfoOrig), kInfoSig, 4) == 0) {
     g_orig_infobar_r3d = reinterpret_cast<Render3DFn>(kInfoOrig);
     ok_info = ss_write_word(reinterpret_cast<void*>(kInfoSlot), reinterpret_cast<uintptr_t>(&InfoBarRender3DHook));
   }
-  if (Readable(kPowerSlot, 4) && Rd(kPowerSlot) == kPowerOrig && Readable(kPowerOrig, 4) &&
+  if (kPowerSlot && kPowerOrig && Readable(kPowerSlot, 4) && Rd(kPowerSlot) == kPowerOrig && Readable(kPowerOrig, 4) &&
       memcmp(reinterpret_cast<const void*>(kPowerOrig), kPowerSig, 4) == 0) {
     g_orig_powerbar_r3d = reinterpret_cast<Render3DFn>(kPowerOrig);
     ok_power = ss_write_word(reinterpret_cast<void*>(kPowerSlot), reinterpret_cast<uintptr_t>(&PowerBarRender3DHook));
   }
   if (ok_info && ok_power)
-    ss_log("[postfx] 3D car HUD vtable slots (0xBD06FC, 0xBD0FE8) wrapped for Mirror World drift tracking");
+    ss_log("[postfx] 3D car HUD vtable slots (0x%08X, 0x%08X) wrapped for Mirror World drift tracking",
+           static_cast<unsigned>(kInfoSlot), static_cast<unsigned>(kPowerSlot));
   else
     ss_log("[postfx] 3D car HUD vtable slots not matched (info %d, power %d); 3D car HUD will not track mirrored drift",
            ok_info ? 1 : 0, ok_power ? 1 : 0);

@@ -119,6 +119,10 @@ constexpr AddrRow kAddrMap[] = {
     {0x00534630, 0x00534A60, 0x00534600},  // postfx.cpp:88
     {0x00535080, 0x005355B0, 0x00535050},  // postfx.cpp:86
     {0x00558880, 0x00558CB0, 0x00558850},  // patch.cpp:272
+    {0x0055E740, 0x0055EB80, 0x0055E730},  // postfx.cpp: Mirror World Power Play icon draw (sig-verified +-0x400)
+    {0x005649C0, 0x00564E30, 0x005649D0},  // postfx.cpp: Hud::cInfoBarComponent::Render3D (verified from .rdata)
+    {0x00568080, 0x00568480, 0x00568090},  // postfx.cpp: Hud::cPowerBarComponent::Render3D (verified from .rdata)
+    {0x0056988D, 0x00569C8D, 0x0056989D},  // postfx.cpp: Hud::cPlayerNames quad X-anchor (sig-verified +-0x400)
     {0x0057DBE0, 0x0057E020, 0x0057DBD0},  // patch.cpp:1858
     {0x00581DE0, 0x00582200, 0x00581DD0},  // patch.cpp:1858
     {0x00581F40, 0x00582370, 0x00581F30},  // patch.cpp:1858
@@ -307,6 +311,8 @@ constexpr AddrRow kAddrMap[] = {
     {0x00BC0A84, 0x00BC1AEC, 0x00BC0A84},  // autopilot.cpp:46
     {0x00BC0BB4, 0x00BC1C1C, 0x00BC0BB4},  // patch.cpp:285
     {0x00BC93DC, 0x00BCA42C, 0x00BC93DC},  // postfx.cpp:84
+    {0x00BD06FC, 0x00BD174C, 0x00BD06FC},  // postfx.cpp: Hud::cInfoBarComponent::Render3D vtable slot
+    {0x00BD0FE8, 0x00BD2038, 0x00BD0FE8},  // postfx.cpp: Hud::cPowerBarComponent::Render3D vtable slot
     {0x00BD1268, 0x00BD22B8, 0x00BD1268},  // aspect.cpp:774
     {0x00BD12B0, 0x00BD2300, 0x00BD12B0},  // aspect.cpp:775
     {0x00BD12F8, 0x00BD2348, 0x00BD12F8},  // aspect.cpp:776
