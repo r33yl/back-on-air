@@ -20,7 +20,7 @@ void TestParse() {
   assert(shadowpcf::ParseFilter("8") == shadowpcf::kFilterGame);
   assert(shadowpcf::ParseFilter("16") == shadowpcf::kFilter16);
   assert(shadowpcf::ParseFilter("32") == shadowpcf::kFilter32);
-  assert(shadowpcf::ParseFilter("") == shadowpcf::kFilter32);
+  assert(shadowpcf::ParseFilter("") == shadowpcf::kFilter16);
   assert(shadowpcf::ParseFilter("pcf") == shadowpcf::kFilterPcf);
   assert(shadowpcf::ParseFilter("crisp") == shadowpcf::kFilterPcf);
 

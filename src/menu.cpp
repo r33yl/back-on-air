@@ -452,7 +452,7 @@ void RegisterBuiltins() {
   Register(MenuChoiceRow("shadow_smoothing", "SHADOW BLENDING", MENU_PAGE_GRAPHICS, MENU_LIVE, "high",
                          {{"off", "OFF"}, {"on", "ON"}, {"high", "WIDE"}}, ss_shadowsmooth_apply),
            false);
-  Register(MenuChoiceRow("shadow_filter", "SHADOW FILTER", MENU_PAGE_GRAPHICS, MENU_LIVE, "32",
+  Register(MenuChoiceRow("shadow_filter", "SHADOW FILTER", MENU_PAGE_GRAPHICS, MENU_LIVE, "16",
                          {{"game", "GAME (8 TAP)"}, {"16", "SOFT (16 TAP)"}, {"32", "ULTRA (32 TAP)"}, {"pcf", "CRISP (PCF)"}},
                          ss_shadowsmooth_apply),
            false);

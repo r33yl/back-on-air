@@ -679,7 +679,7 @@ hand-over, as the port's). Off: nothing is hooked. The menu changes it at once w
 
 ### Shadow filter (`shadow_filter`; `src/shadowsmooth.cpp`, `src/shadowpcf_core.h`)
 
-`shadow_filter = game | 16 | 32 | pcf` (default `32`; `SS_SHADOW_FILTER`; GRAPHICS row SHADOW FILTER). The game's 14
+`shadow_filter = game | 16 | 32 | pcf` (default `16`; `SS_SHADOW_FILTER`; GRAPHICS row SHADOW FILTER). The game's 14
 `INTZ` sun-shadow readers take 8 point-sampled Poisson taps rotated by a fixed noise texture (`ShadowMap_texRotate`),
 which leaves grainy noise on cars and roads, especially without TAA or with `shadow_resolution = 2048` / `4096`.
 In `MakeVariant`, `16` and `32` replace the 8-tap Poisson block with a 16-tap or 32-tap Vogel disk rotated by

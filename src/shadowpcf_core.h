@@ -22,7 +22,7 @@ inline int ParseFilter(const std::string& v) {
   if (v == "16" || v == "soft" || v == "1") return kFilter16;
   if (v == "32" || v == "ultra" || v == "2") return kFilter32;
   if (v == "pcf" || v == "crisp" || v == "clean" || v == "3") return kFilterPcf;
-  return kFilter32;  // default: 32-tap Vogel + IGN (soft physical penumbra, 4x cleaner than stock)
+  return kFilter16;  // default: 16-tap Vogel + IGN (soft physical penumbra, Deck-friendly, much cleaner than stock)
 }
 
 inline const char* FilterLabel(int mode) {

@@ -61,7 +61,7 @@ constexpr float kBands[3] = {0.0f, 0.25f, 0.4f};  // off, on, high: the share of
 
 volatile int g_level = 0;  // 0 off, 1 on, 2 high
 volatile float g_softness = 1.0f;  // shadow_softness: the filter radius's factor (1 = console)
-volatile int g_filter = shadowpcf::kFilter32;  // shadow_filter: 0 game (8), 1 soft (16), 2 ultra (32), 3 crisp (PCF)
+volatile int g_filter = shadowpcf::kFilter16;  // shadow_filter: 0 game (8), 1 soft (16), 2 ultra (32), 3 crisp (PCF)
 bool g_rotate = false;              // aa = taa / taa_high at start (and SS_SHADOW_ROTATE not 0): TAA's per-frame tap rotation
 bool g_said_rotation = false;
 int g_ab_n = 0, g_ab_phase = -1;  // test aid SS_SHADOW_AB_AT (seconds after the hook's first call)
