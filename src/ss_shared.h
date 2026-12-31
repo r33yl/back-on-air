@@ -189,6 +189,11 @@ void ss_hudres_after_reset(unsigned bb_w, unsigned bb_h);           // from disp
 bool ss_cartex_wanted();
 void ss_cartex_device(void* device);
 void ss_cartex_before_reset();
+// texoverride.cpp: texture_override / texture_dump, runtime D3D9 texture replacement in D3DPOOL_DEFAULT.
+bool ss_texoverride_wanted();
+void ss_texoverride_device(void* device);
+void ss_texoverride_before_reset();
+bool ss_texoverride_apply(const char* key, const char* value);
 // pipewarm.cpp: pipeline_warmup (SSPC-35): DXVK's graphics pipelines of a level made at its load screen.
 bool ss_pipewarm_wanted();                // display.cpp hooks CreateDevice for it
 void ss_pipewarm_start();                 // patch.cpp at start, after env.*: DXVK_CONFIG numCompilerThreads with pre-compile on

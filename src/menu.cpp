@@ -208,6 +208,12 @@ const KeyInfo kKeys[] = {
     {"hud_resolution", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "3D HUD DETAIL",
      "Higher resolution for the 3D powerbar, position and lap cards behind the car, and 3D player names. Auto picks "
      "2x at 1080p and 4x above 1080p or in split screen."},
+    {"texture_override", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "CUSTOM TEXTURES",
+     "Loads replacement .dds textures from the textures folder into GPU memory (0 MB 32-bit VA)."},
+    {"texture_pack", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "TEXTURE PACK",
+     "Which subfolder inside textures/ is active (ALL or a single pack). Switches live in-game."},
+    {"texture_dump", LEVEL_PLAYER, MENU_PAGE_ADVANCED, "DUMP TEXTURES",
+     "Saves loaded game textures to texture-dump/ as <hash>.dds for building custom texture packs."},
     {"shadow_smoothing", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW BLENDING",
      "Hides the line in front of the car where sharp shadows turn into soft ones."},
     {"shadow_filter", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW FILTER",
@@ -524,6 +530,12 @@ void RegisterBuiltins() {
            false);
   Register(MenuChoiceRow("hud_resolution", "3D HUD DETAIL", MENU_PAGE_GRAPHICS, MENU_RESTART, "game",
                          {{"game", "GAME (1X)"}, {"2x", "HIGH (2X)"}, {"4x", "ULTRA (4X)"}, {"auto", "AUTO"}}, nullptr),
+           false);
+  Register(MenuChoiceRow("texture_override", "CUSTOM TEXTURES", MENU_PAGE_GRAPHICS, MENU_LIVE, "off",
+                         {{"off", "OFF"}, {"on", "ON"}}, ss_texoverride_apply),
+           false);
+  Register(MenuChoiceRow("texture_dump", "DUMP TEXTURES", MENU_PAGE_ADVANCED, MENU_LIVE, "off",
+                         {{"off", "OFF"}, {"on", "ON"}}, ss_texoverride_apply),
            false);
   // Live only while shadowsmooth.cpp's SetPixelShader hook is in (on or high at start); else RESTART NEEDED.
   Register(MenuChoiceRow("shadow_smoothing", "SHADOW BLENDING", MENU_PAGE_GRAPHICS, MENU_LIVE, "high",
