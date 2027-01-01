@@ -568,10 +568,13 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
 }
 )";
 // Mirror World: horizontal flip of the 3D scene under the 3D car HUD and UI.
+// c0.x > 0.5 in vertical split-screen: flip each left/right player half in place instead of swapping players.
 const char kMirrorPs[] = R"(
 sampler2D src : register(s0);
+float4 p0 : register(c0);
 float4 main(float2 uv : TEXCOORD0) : COLOR {
-  return tex2Dlod(src, float4(1.0 - uv.x, uv.y, 0.0, 0.0));
+  float u = p0.x > 0.5 ? (uv.x < 0.5 ? 0.5 - uv.x : 1.5 - uv.x) : (1.0 - uv.x);
+  return tex2Dlod(src, float4(u, uv.y, 0.0, 0.0));
 }
 )";
 
@@ -2458,6 +2461,7 @@ float g_mirror_icon_pos[2] = {};
 uint32_t g_mirror_icon_renderer_va = 0;
 uint32_t g_mirror_icon_ret = 0;
 bool g_mirror_icon_hooked = false;
+bool g_mirror_vsplit = false;
 
 uintptr_t FindSigNear(uintptr_t hint, const uint8_t* sig, size_t n, size_t radius) {
   if (!hint) return 0;
@@ -2483,7 +2487,12 @@ extern "C" const float* __stdcall ss_mirror_flip_icon_pos(const float* pos) {
     w = static_cast<int>(Rd(r + 0x30));
   }
   if (w <= 0 || w >= 32768) return pos;
-  g_mirror_icon_pos[0] = static_cast<float>(w) - pos[0];
+  if (g_mirror_vsplit) {
+    const float half = static_cast<float>(w) * 0.5f;
+    g_mirror_icon_pos[0] = (pos[0] < half) ? (half - pos[0]) : (half * 3.0f - pos[0]);
+  } else {
+    g_mirror_icon_pos[0] = static_cast<float>(w) - pos[0];
+  }
   g_mirror_icon_pos[1] = pos[1];
   return g_mirror_icon_pos;
 }
@@ -3386,6 +3395,8 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
   if (g_aa == AA_OFF && g_sharpen <= 0.0f && g_ao == ss_ao::AO_OFF && !vf_under && !mirror_active) return false;  // nothing to run before HUD
   D3DSURFACE_DESC desc;
   if (FAILED(f->GetDesc(&desc)) || desc.MultiSampleType != D3DMULTISAMPLE_NONE || !(desc.Usage & D3DUSAGE_RENDERTARGET)) return false;
+  D3DVIEWPORT9 entry_vp{};
+  g_mirror_vsplit = SUCCEEDED(d->GetViewport(&entry_vp)) && entry_vp.Width > 0 && entry_vp.Width * 2u <= desc.Width + 2u;
   if (!EnsureShaders(d) || !EnsureTargets(d, desc.Width, desc.Height, desc.Format)) return false;
   if (!g_t0) g_t0 = GetTickCount();
   PredOffDue();
@@ -3555,6 +3566,8 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
     if (do_mirror) {
       const bool more = vf_after_mirror || g_sharpen > 0.0f;
       IDirect3DSurface9* mir_out = more ? (cur_tex == g_r.copy ? mid : copy) : f;
+      const float mir_p0[4] = {g_mirror_vsplit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+      d->SetPixelShaderConstantF(0, mir_p0, 1);
       Sampler(d, 0, cur_tex, false);
       Pass(d, mir_out, g_r.quad_vs, g_r.mirror_ps);
       if (more) cur_tex = (mir_out == mid) ? g_r.mid : g_r.copy;
