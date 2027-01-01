@@ -7,8 +7,10 @@
 //      edge-preserving normals from the game's INTZ depth buffer, integrates cosine-weighted horizon angles over
 //      N slices with distance falloff, and outputs (ao, 1/z) to a half-res G16R16F (or A8R8G8B8 fallback) target.
 //   2. Two-pass separable plane-aware bilateral blur (horizontal + vertical) on inverse depth at half resolution.
-//   3. Full-resolution composite pass: 4-tap bilateral upsample of AO, linear-light application with Jimenez
-//      multi-bounce approximation and luminance protection for bright lights/sky/explosions.
+//   3. Full-resolution composite pass: 4-tap bilateral upsample of AO with Jimenez multi-bounce approximation,
+//      applied directly to the pre-particle linear HDR lit scene (before particles, DoF, motion blur and tone
+//      mapping), or to the post-grade sRGB frame with luminance protection as a fallback on frames without a
+//      particle composite.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -319,17 +321,19 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 )";
 
 // Full-resolution bilateral upsample + linear-light composite with multi-bounce and luminance protection.
-//   s0 = scene colour (g_r.copy, point, clamped).
+//   s0 = scene colour (linear HDR lit scene pre-particles, or sRGB graded scene fallback; point, clamped).
 //   s1 = blurred half-res AO + invZ texture (point, clamped).
 //   s5 = full-res INTZ depth buffer (point, clamped).
 //   c0 = (1/halfW, 1/halfH, halfW, halfH)
 //   c1 = (p10, p14, decode_invz_scale, dither_step)
+//   c2 = (linear_hdr, 0, 0, 0) -- 1.0 for pre-particle linear HDR lit scene, 0.0 for post-grade sRGB fallback.
 static const char kAoCompositePs[] = R"(
 sampler2D sceneTex : register(s0);
 sampler2D aoTex    : register(s1);
 sampler2D depthTex : register(s5);
 float4 halfRt : register(c0);
 float4 comp   : register(c1);
+float4 comp2  : register(c2);
 
 float Ign(float2 p) {
   return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
@@ -373,7 +377,15 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
 
   float ao = (s00.r * w00 + s10.r * w10 + s01.r * w01 + s11.r * w11) / (w00 + w10 + w01 + w11);
 
-  // Protect bright emissive/direct-lit areas (headlights, explosions, sky glare) from post-tonemap darkening.
+  if (comp2.x > 0.5) {
+    // Pre-particle linear HDR scene: apply directly in linear light (no gamma round-trip) so particles, DoF and
+    // motion blur composite naturally on top. No fixed-luma cutoff here because auto-exposure has not been applied yet.
+    float3 lin = max(col.rgb, 0.0);
+    float3 aoRgb = MultiBounce(ao, lin / (1.0 + lin));
+    return float4(lin * aoRgb, col.a);
+  }
+
+  // Post-grade sRGB fallback (frames without LowResParticleLightComposite).
   float luma = dot(col.rgb, float3(0.2126, 0.7152, 0.0722));
   float brightProtect = smoothstep(0.60, 0.98, luma) * 0.75;
   ao = lerp(ao, 1.0, brightProtect);
