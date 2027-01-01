@@ -7,8 +7,10 @@
 //      edge-preserving normals from the game's INTZ depth buffer, integrates cosine-weighted horizon angles over
 //      N slices with distance falloff, and outputs (ao, 1/z) to a half-res G16R16F (or A8R8G8B8 fallback) target.
 //   2. Two-pass separable plane-aware bilateral blur (horizontal + vertical) on inverse depth at half resolution.
-//   3. Full-resolution composite pass: 4-tap bilateral upsample of AO, linear-light application with Jimenez
-//      multi-bounce approximation and luminance protection for bright lights/sky/explosions.
+//   3. Full-resolution composite pass: 4-tap bilateral upsample of AO with Jimenez multi-bounce approximation,
+//      applied directly to the pre-particle linear HDR lit scene (before particles, DoF, motion blur and tone
+//      mapping), or to the post-grade sRGB frame with luminance protection as a fallback on frames without a
+//      particle composite.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -106,17 +108,21 @@ inline void HalfSize(unsigned full_w, unsigned full_h, unsigned* half_w, unsigne
 //   c2 = (radius, 1/(radius*radius), strength, far_fade)
 //   c3 = (p0*0.5, p5*0.5, max_rad_uv, phase)
 //   c4 = (encode_invz_scale, 0, 0, 0) -- 0.0 for G16R16F (raw 1/z), 0.5 for A8R8G8B8 fallback.
+//   c5 = (vpMinU, vpMinV, vpMaxU, vpMaxV) -- active viewport bounds in [0..1] (full screen or split-screen half).
+//   c6 = (1/vpW, 1/vpH, vpW, vpH) -- inverse and forward normalised viewport size for local NDC & screen-space radius.
 inline std::string BuildGtaoPs(int quality) {
   const Preset pr = PresetFor(quality);
   char hdr[128];
   snprintf(hdr, sizeof hdr, "#define AO_DIRS %d\n#define AO_STEPS %d\n", pr.dirs, pr.steps);
   static const char kBody[] = R"(
 sampler2D depthTex : register(s5);
-float4 rt     : register(c0);
-float4 proj   : register(c1);
-float4 params : register(c2);
-float4 proj2  : register(c3);
-float4 enc    : register(c4);
+float4 rt      : register(c0);
+float4 proj    : register(c1);
+float4 params  : register(c2);
+float4 proj2   : register(c3);
+float4 enc     : register(c4);
+float4 vpRect  : register(c5);
+float4 vpScale : register(c6);
 
 static const float PI = 3.14159265;
 static const float HALF_PI = 1.57079633;
@@ -130,8 +136,9 @@ float LinearZ(float d) {
 }
 
 float3 ViewPos(float2 uv, float vz) {
-  return float3((uv.x * 2.0 - 1.0) * vz * proj.x,
-                (1.0 - uv.y * 2.0) * vz * proj.y,
+  float2 luv = (uv - vpRect.xy) * vpScale.xy;
+  return float3((luv.x * 2.0 - 1.0) * vz * proj.x,
+                (1.0 - luv.y * 2.0) * vz * proj.y,
                 vz);
 }
 
@@ -160,11 +167,15 @@ float4 main(float2 vp : VPOS) : COLOR {
   float3 P = ViewPos(uvC, zC);
   float3 V = normalize(-P);
 
+  // Clamp neighbour & horizon taps to the active viewport so split-screen halves never bleed across the seam.
+  float2 uvMin = vpRect.xy + rt.xy * 0.5;
+  float2 uvMax = vpRect.zw - rt.xy * 0.5;
+
   // Edge-preserving normal reconstruction from 4 exact full-res neighbours (left-handed: +X right, +Y up, +Z forward).
-  float2 uvL = uvC - float2(rt.x, 0.0);
-  float2 uvR = uvC + float2(rt.x, 0.0);
-  float2 uvU = uvC - float2(0.0, rt.y);
-  float2 uvD = uvC + float2(0.0, rt.y);
+  float2 uvL = clamp(uvC - float2(rt.x, 0.0), uvMin, uvMax);
+  float2 uvR = clamp(uvC + float2(rt.x, 0.0), uvMin, uvMax);
+  float2 uvU = clamp(uvC - float2(0.0, rt.y), uvMin, uvMax);
+  float2 uvD = clamp(uvC + float2(0.0, rt.y), uvMin, uvMax);
   float zL = LinearZ(ReadDepth(uvL));
   float zR = LinearZ(ReadDepth(uvR));
   float zU = LinearZ(ReadDepth(uvU));
@@ -176,10 +187,10 @@ float4 main(float2 vp : VPOS) : COLOR {
   // Small normal + view bias prevents self-occlusion acne on flat/grazing surfaces (asphalt roads).
   float3 Pbias = P + N * (zC * 0.0025 + 0.005);
 
-  // Screen-space radius from world-space radius, clamped to keep cache coherence up close.
-  float2 radUV = proj2.xy * (params.x / zC);
-  float aspect = proj2.x / max(proj2.y, 1e-5);
-  float maxRadY = proj2.z;
+  // Screen-space radius from world-space radius (scaled to active viewport size), clamped for cache coherence up close.
+  float2 radUV = proj2.xy * (params.x / zC) * vpScale.zw;
+  float aspect = (proj2.x * vpScale.z) / max(proj2.y * vpScale.w, 1e-5);
+  float maxRadY = proj2.z * vpScale.w;
   if (radUV.y > maxRadY) {
     radUV.y = maxRadY;
     radUV.x = maxRadY * aspect;
@@ -213,9 +224,9 @@ float4 main(float2 vp : VPOS) : COLOR {
       float t = u * sqrt(u);  // denser near the contact point without collapsing step 0 onto the centre pixel
       float2 off = stepVec * t;
 
-      // Positive direction (+dir); snap to full-res texel centre so ReadDepth and ViewPos match exactly, and skip off-screen taps.
+      // Positive direction (+dir); snap to full-res texel centre so ReadDepth and ViewPos match exactly, and skip off-viewport taps.
       float2 uv1 = (floor((uvC + off) * fullRes) + 0.5) * rt.xy;
-      if (all(uv1 == saturate(uv1))) {
+      if (all(uv1 >= uvMin) && all(uv1 <= uvMax)) {
         float d1 = ReadDepth(uv1);
         if (d1 < 0.9997) {
           float z1 = LinearZ(d1);
@@ -229,7 +240,7 @@ float4 main(float2 vp : VPOS) : COLOR {
 
       // Negative direction (-dir)
       float2 uv2 = (floor((uvC - off) * fullRes) + 0.5) * rt.xy;
-      if (all(uv2 == saturate(uv2))) {
+      if (all(uv2 >= uvMin) && all(uv2 <= uvMax)) {
         float d2 = ReadDepth(uv2);
         if (d2 < 0.9997) {
           float z2 = LinearZ(d2);
@@ -278,9 +289,11 @@ float4 main(float2 vp : VPOS) : COLOR {
 //   s0 = half-res AO + invZ texture (point, clamped).
 //   c0 = (stepX, stepY, rel_tol, decode_invz_scale)
 //        decode_invz_scale = 0.0 for G16R16F, 2.0 for A8R8G8B8 fallback.
+//   c1 = (minHalfU, minHalfV, maxHalfU, maxHalfV) -- half-res viewport UV clamp (prevents split-screen seam bleed).
 static const char kAoBlurPs[] = R"(
 sampler2D aoTex : register(s0);
-float4 blur : register(c0);
+float4 blur    : register(c0);
+float4 vpClamp : register(c1);
 
 float DecodeInvZ(float g) { return blur.w > 0.0 ? g * blur.w : g; }
 
@@ -290,8 +303,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
   float invSigma = 1.0 / (izC * blur.z + 1e-4);
 
   // Inverse depth (1/z) is exact-linear across every flat plane in screen space, so dInvZ cancels road/wall slope.
-  float2 n1 = tex2Dlod(aoTex, float4(uv + blur.xy, 0.0, 0.0)).rg;
-  float2 n2 = tex2Dlod(aoTex, float4(uv - blur.xy, 0.0, 0.0)).rg;
+  float2 n1 = tex2Dlod(aoTex, float4(clamp(uv + blur.xy, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
+  float2 n2 = tex2Dlod(aoTex, float4(clamp(uv - blur.xy, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
   float iz1 = DecodeInvZ(n1.g), iz2 = DecodeInvZ(n2.g);
   float diz = abs(iz1 - izC) < abs(iz2 - izC) ? (iz1 - izC) : (izC - iz2);
 
@@ -303,8 +316,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
   [unroll] for (int i = 1; i <= 4; ++i) {
     float fi = float(i);
     float2 o = blur.xy * fi;
-    float2 s1 = (i == 1) ? n1 : tex2Dlod(aoTex, float4(uv + o, 0.0, 0.0)).rg;
-    float2 s2 = (i == 1) ? n2 : tex2Dlod(aoTex, float4(uv - o, 0.0, 0.0)).rg;
+    float2 s1 = (i == 1) ? n1 : tex2Dlod(aoTex, float4(clamp(uv + o, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
+    float2 s2 = (i == 1) ? n2 : tex2Dlod(aoTex, float4(clamp(uv - o, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
     float a1 = (i == 1) ? iz1 : DecodeInvZ(s1.g);
     float a2 = (i == 1) ? iz2 : DecodeInvZ(s2.g);
     float e1 = abs((a1 - izC) - fi * diz);
@@ -319,17 +332,21 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 )";
 
 // Full-resolution bilateral upsample + linear-light composite with multi-bounce and luminance protection.
-//   s0 = scene colour (g_r.copy, point, clamped).
+//   s0 = scene colour (linear HDR lit scene pre-particles, or sRGB graded scene fallback; point, clamped).
 //   s1 = blurred half-res AO + invZ texture (point, clamped).
 //   s5 = full-res INTZ depth buffer (point, clamped).
 //   c0 = (1/halfW, 1/halfH, halfW, halfH)
 //   c1 = (p10, p14, decode_invz_scale, dither_step)
+//   c2 = (linear_hdr, 0, 0, 0) -- 1.0 for pre-particle linear HDR lit scene, 0.0 for post-grade sRGB fallback.
+//   c3 = (minHalfU, minHalfV, maxHalfU, maxHalfV) -- half-res viewport UV clamp.
 static const char kAoCompositePs[] = R"(
 sampler2D sceneTex : register(s0);
 sampler2D aoTex    : register(s1);
 sampler2D depthTex : register(s5);
-float4 halfRt : register(c0);
-float4 comp   : register(c1);
+float4 halfRt  : register(c0);
+float4 comp    : register(c1);
+float4 comp2   : register(c2);
+float4 vpClamp : register(c3);
 
 float Ign(float2 p) {
   return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
@@ -356,10 +373,10 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
   float2 f = frac(fpos);
   float invSigma = 1.0 / (izC * 0.08 + 1e-4);
 
-  float2 s00 = tex2Dlod(aoTex, float4(base, 0.0, 0.0)).rg;
-  float2 s10 = tex2Dlod(aoTex, float4(base + float2(halfRt.x, 0.0), 0.0, 0.0)).rg;
-  float2 s01 = tex2Dlod(aoTex, float4(base + float2(0.0, halfRt.y), 0.0, 0.0)).rg;
-  float2 s11 = tex2Dlod(aoTex, float4(base + halfRt.xy, 0.0, 0.0)).rg;
+  float2 s00 = tex2Dlod(aoTex, float4(clamp(base, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
+  float2 s10 = tex2Dlod(aoTex, float4(clamp(base + float2(halfRt.x, 0.0), vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
+  float2 s01 = tex2Dlod(aoTex, float4(clamp(base + float2(0.0, halfRt.y), vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
+  float2 s11 = tex2Dlod(aoTex, float4(clamp(base + halfRt.xy, vpClamp.xy, vpClamp.zw), 0.0, 0.0)).rg;
 
   float z00 = comp.z > 0.0 ? s00.g * comp.z : s00.g;
   float z10 = comp.z > 0.0 ? s10.g * comp.z : s10.g;
@@ -373,7 +390,15 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
 
   float ao = (s00.r * w00 + s10.r * w10 + s01.r * w01 + s11.r * w11) / (w00 + w10 + w01 + w11);
 
-  // Protect bright emissive/direct-lit areas (headlights, explosions, sky glare) from post-tonemap darkening.
+  if (comp2.x > 0.5) {
+    // Pre-particle linear HDR scene: apply directly in linear light (no gamma round-trip) so particles, DoF and
+    // motion blur composite naturally on top. No fixed-luma cutoff here because auto-exposure has not been applied yet.
+    float3 lin = max(col.rgb, 0.0);
+    float3 aoRgb = MultiBounce(ao, lin / (1.0 + lin));
+    return float4(lin * aoRgb, col.a);
+  }
+
+  // Post-grade sRGB fallback (frames without LowResParticleLightComposite).
   float luma = dot(col.rgb, float3(0.2126, 0.7152, 0.0722));
   float brightProtect = smoothstep(0.60, 0.98, luma) * 0.75;
   ao = lerp(ao, 1.0, brightProtect);
