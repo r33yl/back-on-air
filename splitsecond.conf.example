@@ -302,6 +302,15 @@ anisotropy = game
 # More draws and streaming. (SS_DRAW_DISTANCE)
 draw_distance = console
 
+# Split-screen detail (GRAPHICS > SPLIT-SCREEN DETAIL; live): game = the game's lowered split-screen profile
+# (scenery LODs 60 / 120 / 400 m, particles from 100 m at 0.25 rate, track lights 75 m, sun shadow 60 m faded
+# across its whole reach); full = copies the single-player scenery LODs (150 / 300 / 1000-1500 m, with
+# draw_distance applied), particle LODs (150 m), dynamic track light ranges (300-500 m), and raises the
+# split-screen sun shadow to up to 150 m with a 40 m fadeout (held at 150 m even when shadow_distance > console
+# so the single 1024x1024 shadow map stays crisp). Both views draw more and ask more of the streaming pool
+# (pairs well with stream_pool = 70). (SS_SPLIT_SCREEN_DETAIL)
+split_screen_detail = game
+
 # The game's visibility lists (SCENERY VISIBILITY): game = as the game (above console draw distance the scenery's LOD
 # caps and the idle power plays' check are off, as described above); off = the whole visibility map off at any draw
 # distance: every sector and every car, power play and other moving thing inside its distance is drawn, also behind

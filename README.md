@@ -209,6 +209,7 @@ then, set `hdr = false` for a normal picture.
 | `sharpen` | `0` | Sharpening: 0, 0.25, 0.5, 0.75, 1. |
 | `anisotropy` | `game` | Texture filtering: `game` (PC original), `off`, 2-16. |
 | `draw_distance` | `console` | Scenery detail distance: `console`, `1.5`, `2`. Above `console` smoke and sparks also thin out later. |
+| `split_screen_detail` | `game` | `full`: uses single-player scenery LODs, particles, track lights and longer sun shadows (up to 150 m) in split screen instead of the game's lowered profile. Costs frame time; pairs well with `stream_pool = 70`. Live. |
 | `visibility_lists` | `game` | `off` (BY DISTANCE): things hidden behind buildings are drawn too, so less pops in when you turn a corner. Costs frame time and streaming memory; keep `game` on the Steam Deck. Restart. |
 | `shadow_distance` | `console` | How far sun shadows reach: `console`, `1.5`, `2`. |
 | `shadow_resolution` | `console` | Sun shadow detail: `console` (1024), `2048`, `4096` (desktop GPUs). Restart. |

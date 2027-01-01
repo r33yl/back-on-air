@@ -4,6 +4,7 @@
 //   visibility_lists = game | off                  (game)     SS_VISIBILITY_LISTS
 //   opponent_cars  = console | high (| pc)         (console)  SS_CAR_DETAIL
 //   shadow_distance = console | 1.5 | 2            (console)  SS_SHADOW_DISTANCE
+//   split_screen_detail = game | full              (game)     SS_SPLIT_SCREEN_DETAIL
 //   taa_lod_bias   = -2..0                          (-0.5)     SS_TAA_LOD_BIAS (this patch's own: aa = taa only)
 //
 // Nothing here writes the game's code. Three levers only:
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <string>
 #include "menu.h"
+#include "splitdetail_core.h"
 #include "ss_shared.h"
 
 namespace {
@@ -348,6 +350,7 @@ struct Tunable {
   uintptr_t site;  // its tweak registration: push <va>
   const char* name;
   bool is_int;
+  bool split_only;  // skipped while split_screen_detail = full (SplitDetailPresent copies 1P values instead)
   Rule rule;
   double arg;
   bool have = false;
@@ -361,12 +364,13 @@ struct Tunable {
 struct Scenery {
   uintptr_t va, site;
   const char* name;
+  bool split_only;
 };
 constexpr Scenery kScenery[] = {
-    {0xD38A90, 0xB81562, "high"},           {0xD38AA0, 0xB815C2, "low"},
-    {0xD38AA8, 0xB815F6, "high fade"},      {0xD38AB0, 0xB81626, "low fade"},
-    {0xD38AB8, 0xB81652, "split high"},     {0xD38AC8, 0xB816B2, "split low"},
-    {0xD38AD0, 0xB816E6, "split high fade"}, {0xD38AD8, 0xB81716, "split low fade"},
+    {0xD38A90, 0xB81562, "high", false},           {0xD38AA0, 0xB815C2, "low", false},
+    {0xD38AA8, 0xB815F6, "high fade", false},      {0xD38AB0, 0xB81626, "low fade", false},
+    {0xD38AB8, 0xB81652, "split high", true},      {0xD38AC8, 0xB816B2, "split low", true},
+    {0xD38AD0, 0xB816E6, "split high fade", true}, {0xD38AD8, 0xB81716, "split low fade", true},
 };
 
 // Sectors/Visibility/Disable Sector Visibility (bool, registered at 0xB81330). Read by the LOD choice (0x7C1CC2), the
@@ -455,14 +459,17 @@ int g_ntun = 0;
 bool g_caps_off = false;
 double g_draw_distance = 1.0;
 bool g_map_off = false;  // visibility_lists = off
+volatile LONG g_split_detail = 0;   // 0 = game, 1 = full (live-toggleable from the F1 menu)
+volatile LONG g_split_applied = 0;  // 1 while SplitDetailPresent's split-screen overrides are still in memory
 
-void Add(uintptr_t va, uintptr_t site, const char* name, bool is_int, Rule rule, double arg) {
+void Add(uintptr_t va, uintptr_t site, const char* name, bool is_int, Rule rule, double arg, bool split_only = false) {
   if (g_ntun >= 24) return;
   Tunable& t = g_tun[g_ntun++];
   t.va = va;
   t.site = site;
   t.name = name;
   t.is_int = is_int;
+  t.split_only = split_only;
   t.rule = rule;
   t.arg = arg;
 }
@@ -510,6 +517,7 @@ void ApplyTunables() {
   std::string changed;
   for (int i = 0; i < g_ntun; ++i) {
     Tunable& t = g_tun[i];
+    if (t.split_only && (g_split_detail != 0 || g_split_applied != 0)) continue;
     const uint32_t cur = Rd(t.va);
     if (t.have && cur == t.written) continue;
     t.title = cur;
@@ -547,6 +555,15 @@ bool WantMapOff() {
 // ------------------------------------------------------------------ shadow distance: the cascade fit
 
 volatile float g_shadow_factor = 1.0f;
+bool SplitScreenInRace();
+
+// While split_screen_detail = full in a split-screen race, SplitDetailPresent already raises the single-cascade
+// split-screen shadow to min(150 m, single_range) with a 40 m fadeout; keep factor at 1.0 so shadow_distance
+// does not multiply it again into a coarse 225-300 m single cascade.
+float ActiveShadowFactor() {
+  return (g_split_detail != 0 && SplitScreenInRace()) ? 1.0f : g_shadow_factor;
+}
+
 using CsmFitFn = void(__attribute__((thiscall)) *)(void*, uint32_t);
 using CsmRecordFn = uint32_t(__attribute__((thiscall)) *)(void*, const uint32_t*);
 
@@ -571,7 +588,7 @@ void __attribute__((thiscall, force_align_arg_pointer)) CsmFitHook(void* self, u
   memcpy(&range, o + c.range, 4);
   memcpy(&weight, o + c.weight, 4);
   memcpy(&n, o + kCsmCount, 4);
-  const float factor = g_shadow_factor;
+  const float factor = ActiveShadowFactor();
   const bool raise = factor > 1.0f && range > 4.0f * factor && n >= 2 && n <= 4 && weight > 0.0f && weight < 1.0f;
   if (!raise) return fit(self, arg);
   const float fit_weight = FirstSplitWeight(weight, range, factor, n);
@@ -595,20 +612,22 @@ void __attribute__((thiscall, force_align_arg_pointer)) CsmFitHook(void* self, u
 // The frame's record: +4 range, +8 fadeout (0x30 bytes).
 template <int K>
 uint32_t __attribute__((thiscall, force_align_arg_pointer)) CsmCompareHook(void* self, const uint32_t* record) {
+  const float factor = ActiveShadowFactor();
   uint32_t copy[12];
   memcpy(copy, record, sizeof copy);
-  copy[1] = FromFloat(AsFloat(copy[1]) * g_shadow_factor);
-  copy[2] = FromFloat(AsFloat(copy[2]) * g_shadow_factor);
+  copy[1] = FromFloat(AsFloat(copy[1]) * factor);
+  copy[2] = FromFloat(AsFloat(copy[2]) * factor);
   return reinterpret_cast<CsmRecordFn>(kCsm[K].compare)(self, copy);
 }
 
 // The set-up record (built at 0x88A52E): +0x14 range, +0x18 fadeout (0x40 bytes).
 template <int K>
 uint32_t __attribute__((thiscall, force_align_arg_pointer)) CsmSetupHook(void* self, const uint32_t* record) {
+  const float factor = ActiveShadowFactor();
   uint32_t copy[16];
   memcpy(copy, record, sizeof copy);
-  copy[5] = FromFloat(AsFloat(copy[5]) * g_shadow_factor);
-  copy[6] = FromFloat(AsFloat(copy[6]) * g_shadow_factor);
+  copy[5] = FromFloat(AsFloat(copy[5]) * factor);
+  copy[6] = FromFloat(AsFloat(copy[6]) * factor);
   return reinterpret_cast<CsmRecordFn>(kCsm[K].setup)(self, copy);
 }
 
@@ -710,6 +729,243 @@ void PropsPresent() {
   }
 }
 
+// ------------------------------------------------------------------ split-screen detail (split_screen_detail)
+//
+// In split screen the game switches to reduced scenery LOD distances (60 / 120 / 400 m vs 150 / 300 / 1000-1500 m
+// in single player), lower particle LOD rates and distance (0.25 / 100 m vs 0.5 / 0.75 / 150 m), shorter dynamic
+// track light range (75 m vs 300-500 m), and a single-cascade sun shadow that fades across its full 60 m reach.
+// While split_screen_detail = full in a split-screen race, we mirror the active single-player values into the split-
+// screen tweakables and raise the active light rig's split-screen shadow reach to min(150 m, single_range) with a
+// 40 m fadeout. Runs on the render thread in ss_quality_present() so the light rig pointer is never freed mid-access,
+// and saves original values so live toggling back to game restores them cleanly.
+constexpr uintptr_t kViewMgr = 0xD66000;
+constexpr uintptr_t kLightRigHolder = 0xD6F860;
+
+struct SplitCopyPair {
+  uintptr_t dst;
+  uintptr_t src;
+};
+constexpr SplitCopyPair kSplitPairs[] = {
+    {0xD38AC8, 0xD38AA0},  // EnvironmentSS/LODs/Split Screen: Low LOD Draw Dist (first so mid <= low)
+    {0xD38AB8, 0xD38A90},  // High LOD Draw Dist
+    {0xD38AC0, 0xD38A98},  // Mid LOD Draw Dist
+    {0xD38AD0, 0xD38AA8},  // High LOD Fade Range
+    {0xD38AD8, 0xD38AB0},  // Low LOD Fade Range
+    {0xD3741C, 0xD373CC},  // Particles/Split Screen: Min LOD Rate
+    {0xD37424, 0xD373D4},  // Min LOD No Cull Rate
+    {0xD3742C, 0xD373DC},  // Min LOD Distance
+};
+constexpr uintptr_t kSplitLightVas[4] = {
+    0xD4777C,  // SplitScreen/Lights/a; Temp Range
+    0xD47784,  // b; Temp Fade Range
+    0xD4778C,  // c; Placed Range
+    0xD47794,  // d; Placed Fade Range
+};
+
+bool TweakHandleValid(uintptr_t va) {
+  if (!Readable(va, 8)) return false;
+  const uint32_t handle = Rd(va + 4);
+  return handle >= 0x10000 && Readable(handle, 4);
+}
+
+bool EnsureSplitTweaksVerified();
+
+bool SplitScreenInRace() {
+  if (ss_game_state >= 0 && ss_game_state != 5) return false;
+  if (!EnsureSplitTweaksVerified()) return false;
+  if (ss_game_state < 0) {
+    // At fps = 30 (MODE_OFF) state hooks are not installed, so require an active level environment
+    // ([[0xD714D0]+0x28]+0x34, as in streampool.cpp) before touching the light rig pointer.
+    if (!Readable(kPropGame, 4)) return false;
+    const uintptr_t game = Rd(kPropGame);
+    if (!game || !Readable(game + 0x28, 4)) return false;
+    const uintptr_t env = Rd(game + 0x28);
+    if (!env || !Readable(env + 0x34, 4) || !Rd(env + 0x34)) return false;
+  }
+  if (!Readable(kViewMgr, 4)) return false;
+  const uintptr_t mgr = Rd(kViewMgr);
+  if (!mgr || !Readable(mgr, 16)) return false;
+  const uint32_t views = Rd(mgr + 8) == 1 ? 1u : Rd(mgr);
+  return views >= 2u;
+}
+
+struct SplitSaved {
+  bool tweaks_verified = false;
+  bool pair_ok[sizeof(kSplitPairs) / sizeof(kSplitPairs[0])] = {};
+  bool pair_saved[sizeof(kSplitPairs) / sizeof(kSplitPairs[0])] = {};
+  uint32_t pair_orig[sizeof(kSplitPairs) / sizeof(kSplitPairs[0])] = {};
+  uint32_t pair_written[sizeof(kSplitPairs) / sizeof(kSplitPairs[0])] = {};
+  bool light_ok[4] = {};
+  bool light_saved[4] = {};
+  uint32_t light_orig[4] = {};
+  uint32_t light_written[4] = {};
+  uintptr_t rig_va = 0;
+  uint32_t rig_orig_range = 0, rig_orig_fade = 0;
+  uint32_t rig_written_range = 0, rig_written_fade = 0;
+  bool any_applied = false;
+  bool logged = false;
+  bool rig_rejected_logged = false;
+} g_split_saved;
+
+// Verifies once that the known Steam build's scenery tweak registration is present and caches which static
+// .data tweak handles are valid, avoiding per-frame VirtualQuery calls in SplitDetailPresent().
+bool EnsureSplitTweaksVerified() {
+  if (g_split_saved.tweaks_verified) return true;
+  if (!Registered(kScenery[0].va, kScenery[0].site)) return false;  // wait until static initialisers finish
+  for (size_t i = 0; i < sizeof(kSplitPairs) / sizeof(kSplitPairs[0]); ++i) {
+    g_split_saved.pair_ok[i] = TweakHandleValid(kSplitPairs[i].src) && TweakHandleValid(kSplitPairs[i].dst);
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    g_split_saved.light_ok[i] = TweakHandleValid(kSplitLightVas[i]);
+  }
+  g_split_saved.tweaks_verified = true;
+  return true;
+}
+
+void RestoreSplitDetail() {
+  if (!g_split_saved.any_applied) {
+    if (g_split_applied != 0) InterlockedExchange(&g_split_applied, 0);
+    return;
+  }
+  for (size_t i = 0; i < sizeof(kSplitPairs) / sizeof(kSplitPairs[0]); ++i) {
+    if (g_split_saved.pair_saved[i] && g_split_saved.pair_ok[i] &&
+        Rd(kSplitPairs[i].dst) == g_split_saved.pair_written[i]) {
+      Wr(kSplitPairs[i].dst, g_split_saved.pair_orig[i]);
+    }
+    g_split_saved.pair_saved[i] = false;
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    if (g_split_saved.light_saved[i] && g_split_saved.light_ok[i] &&
+        Rd(kSplitLightVas[i]) == g_split_saved.light_written[i]) {
+      Wr(kSplitLightVas[i], g_split_saved.light_orig[i]);
+    }
+    g_split_saved.light_saved[i] = false;
+  }
+  if (g_split_saved.rig_va && SplitScreenInRace() && Readable(kLightRigHolder, 4)) {
+    const uintptr_t holder = Rd(kLightRigHolder);
+    const uintptr_t rig = (holder && Readable(holder, 4)) ? Rd(holder) : 0;
+    if (rig == g_split_saved.rig_va && Readable(rig + 0x144, 8)) {
+      if (Rd(rig + 0x144) == g_split_saved.rig_written_range) Wr(rig + 0x144, g_split_saved.rig_orig_range);
+      if (Rd(rig + 0x148) == g_split_saved.rig_written_fade) Wr(rig + 0x148, g_split_saved.rig_orig_fade);
+    }
+  }
+  g_split_saved.rig_va = 0;
+  g_split_saved.any_applied = false;
+  InterlockedExchange(&g_split_applied, 0);
+}
+
+void SplitDetailPresent() {
+  if (g_split_detail == 0) {
+    RestoreSplitDetail();
+    return;
+  }
+  if (!SplitScreenInRace()) return;
+
+  for (size_t i = 0; i < sizeof(kSplitPairs) / sizeof(kSplitPairs[0]); ++i) {
+    if (!g_split_saved.pair_ok[i]) continue;
+    const SplitCopyPair& p = kSplitPairs[i];
+    const uint32_t src_bits = Rd(p.src);
+    if (!splitdetail::ValidCopyValue(AsFloat(src_bits))) continue;
+    const uint32_t cur_bits = Rd(p.dst);
+    if (!g_split_saved.pair_saved[i] || cur_bits != g_split_saved.pair_written[i]) {
+      g_split_saved.pair_orig[i] = cur_bits;
+      g_split_saved.pair_saved[i] = true;
+    }
+    if (cur_bits != src_bits) {
+      InterlockedExchange(&g_split_applied, 1);
+      if (Wr(p.dst, src_bits)) {
+        g_split_saved.pair_written[i] = src_bits;
+        g_split_saved.any_applied = true;
+      }
+    } else {
+      g_split_saved.pair_written[i] = src_bits;
+    }
+  }
+
+  if (!Readable(kLightRigHolder, 4)) return;
+  const uintptr_t holder = Rd(kLightRigHolder);
+  if (!holder || !Readable(holder, 4)) return;
+  const uintptr_t rig = Rd(holder);
+  if (!rig || !Readable(rig + 0x104, 4) || !Readable(rig + 0x144, 8) || !Readable(rig + 0x6EC, 16)) return;
+
+  splitdetail::LightRigValues rv{};
+  rv.placed_range = AsFloat(Rd(rig + 0x6EC));
+  rv.placed_fade = AsFloat(Rd(rig + 0x6F0));
+  rv.gen_range = AsFloat(Rd(rig + 0x6F4));
+  rv.gen_fade = AsFloat(Rd(rig + 0x6F8));
+  rv.single_shadow_range = AsFloat(Rd(rig + 0x104));
+  rv.split_shadow_range = AsFloat(Rd(rig + 0x144));
+  rv.split_shadow_fade = AsFloat(Rd(rig + 0x148));
+  if (!splitdetail::ValidLightRig(rv)) {
+    if (!g_split_saved.rig_rejected_logged) {
+      g_split_saved.rig_rejected_logged = true;
+      ss_log("[detail] split_screen_detail: light rig %p outside expected ranges "
+             "(placed %.1f/%.1f, gen %.1f/%.1f, shadow 1P %.1f, split %.1f/%.1f); "
+             "scenery/particles applied, lights/shadow left alone",
+             reinterpret_cast<void*>(rig), rv.placed_range, rv.placed_fade, rv.gen_range, rv.gen_fade,
+             rv.single_shadow_range, rv.split_shadow_range, rv.split_shadow_fade);
+    }
+    return;
+  }
+
+  const uint32_t light_src[4] = {
+      FromFloat(rv.gen_range), FromFloat(rv.gen_fade), FromFloat(rv.placed_range), FromFloat(rv.placed_fade),
+  };
+  for (size_t i = 0; i < 4; ++i) {
+    if (!g_split_saved.light_ok[i]) continue;
+    const uint32_t cur_bits = Rd(kSplitLightVas[i]);
+    if (!g_split_saved.light_saved[i] || cur_bits != g_split_saved.light_written[i]) {
+      g_split_saved.light_orig[i] = cur_bits;
+      g_split_saved.light_saved[i] = true;
+    }
+    if (cur_bits != light_src[i] && Wr(kSplitLightVas[i], light_src[i])) {
+      g_split_saved.light_written[i] = light_src[i];
+      g_split_saved.any_applied = true;
+    } else if (cur_bits == light_src[i]) {
+      g_split_saved.light_written[i] = light_src[i];
+    }
+  }
+
+  float want_range = 0.0f, want_fade = 0.0f;
+  splitdetail::ComputeSplitShadow(rv.single_shadow_range, &want_range, &want_fade);
+  const uint32_t range_bits = FromFloat(want_range), fade_bits = FromFloat(want_fade);
+  const uint32_t cur_range = Rd(rig + 0x144), cur_fade = Rd(rig + 0x148);
+  if (g_split_saved.rig_va != rig ||
+      cur_range != g_split_saved.rig_written_range || cur_fade != g_split_saved.rig_written_fade) {
+    g_split_saved.rig_va = rig;
+    g_split_saved.rig_orig_range = cur_range;
+    g_split_saved.rig_orig_fade = cur_fade;
+  }
+  if (cur_range != range_bits || cur_fade != fade_bits) {
+    if (!g_split_saved.logged) {
+      g_split_saved.logged = true;
+      const float hi = g_split_saved.pair_ok[1] ? AsFloat(Rd(kSplitPairs[1].src)) : 0.0f;
+      const float mid = g_split_saved.pair_ok[2] ? AsFloat(Rd(kSplitPairs[2].src)) : 0.0f;
+      const float lo = g_split_saved.pair_ok[0] ? AsFloat(Rd(kSplitPairs[0].src)) : 0.0f;
+      const float part = g_split_saved.pair_ok[7] ? AsFloat(Rd(kSplitPairs[7].src)) : 0.0f;
+      ss_log("[detail] split_screen_detail full: scenery LODs %.0f/%.0f/%.0f m, particles from %.0f m, "
+             "lights %.0f/%.0f m, shadow %.0f m (fade %.0f) -> %.0f m (fade %.0f)",
+             hi, mid, lo, part, rv.gen_range, rv.placed_range, rv.split_shadow_range, rv.split_shadow_fade,
+             want_range, want_fade);
+    }
+    if (Wr(rig + 0x144, range_bits)) g_split_saved.rig_written_range = range_bits;
+    if (Wr(rig + 0x148, fade_bits)) g_split_saved.rig_written_fade = fade_bits;
+    g_split_saved.any_applied = true;
+  }
+}
+
+bool ApplySplitDetailRow(const char* key, const char* value) {
+  if (strcmp(key, "split_screen_detail")) return false;
+  const splitdetail::Mode mode = splitdetail::ParseMode(value);
+  InterlockedExchange(&g_split_detail, mode == splitdetail::Mode::kFull ? 1 : 0);
+  ss_log("[detail] split_screen_detail from the settings menu: %s", splitdetail::ModeName(mode));
+  return true;
+}
+
+static MenuRegistrar g_split_detail_row(
+    MenuChoiceRow("split_screen_detail", "SPLIT-SCREEN DETAIL", MENU_PAGE_GRAPHICS, MENU_LIVE, "game",
+                  {{"game", "GAME"}, {"full", "FULL (1P)"}}, ApplySplitDetailRow));
+
 // 0 pc (the PC release's PlayerLOD_ps3 values, untouched), 1 console (PlayerLOD_xenon's), 2 high.
 int WantCarDetail() {
   std::string v = Setting("SS_CAR_DETAIL", "opponent_cars");
@@ -720,8 +976,11 @@ int WantCarDetail() {
 
 DWORD WINAPI QualityWorker(LPVOID) {
   if (!ss_conf_present() && !getenv("SS_ANISOTROPY") && !getenv("SS_DRAW_DISTANCE") && !getenv("SS_VISIBILITY_LISTS") &&
-      !getenv("SS_CAR_DETAIL") && !getenv("SS_SHADOW_DISTANCE") && !getenv("SS_TEST_QUALITY"))
+      !getenv("SS_CAR_DETAIL") && !getenv("SS_SHADOW_DISTANCE") && !getenv("SS_SPLIT_SCREEN_DETAIL") &&
+      !getenv("SS_TEST_QUALITY"))
     return 0;  // no conf file: the DLL does nothing, as for the frame rate
+  const splitdetail::Mode split_mode = splitdetail::ParseMode(Setting("SS_SPLIT_SCREEN_DETAIL", "split_screen_detail").c_str());
+  InterlockedExchange(&g_split_detail, split_mode == splitdetail::Mode::kFull ? 1 : 0);
   g_aniso = WantAnisotropy();
   g_lod_bias = ParseLodBias(Setting("SS_TAA_LOD_BIAS", "taa_lod_bias"));
   const std::string aa = Setting("SS_AA", "aa");
@@ -737,16 +996,17 @@ DWORD WINAPI QualityWorker(LPVOID) {
   const double shadow = WantFactor("SS_SHADOW_DISTANCE", "shadow_distance");
   const bool raised = g_draw_distance > 1.0;
   ss_log("[detail] anisotropy %s, draw_distance %s (x%.2f: scenery, props, opponents' off distance, particles), "
-         "visibility_lists %s (%s), opponent_cars %s, shadow_distance %s (x%.2f)",
+         "visibility_lists %s (%s), opponent_cars %s, shadow_distance %s (x%.2f), split_screen_detail %s",
          g_aniso == 0 ? "game" : g_aniso == 1 ? "off" : std::to_string(g_aniso).c_str(), raised ? "raised" : "console",
          g_draw_distance, g_map_off ? "off" : "game",
          g_map_off ? "visibility map, its LOD caps and the power plays' check off: drawn by distance, no occlusion culling"
          : raised  ? "the map's LOD caps and the power plays' check off, the map itself kept"
                    : "the game's",
-         cars == 0 ? "pc" : cars == 1 ? "console" : "high", shadow == 1.0 ? "console" : "raised", shadow);
+         cars == 0 ? "pc" : cars == 1 ? "console" : "high", shadow == 1.0 ? "console" : "raised", shadow,
+         splitdetail::ModeName(split_mode));
 
   if (raised) {
-    for (const Scenery& s : kScenery) Add(s.va, s.site, s.name, false, Rule::kScale, g_draw_distance);
+    for (const Scenery& s : kScenery) Add(s.va, s.site, s.name, false, Rule::kScale, g_draw_distance, s.split_only);
     Add(kAiFarToOff, kAiFarToOffSite, "AIFarToOff", false, Rule::kScale, g_draw_distance);
     Add(kNemTruckFarToOff, kNemTruckFarToOffSite, "NemTruckFarToOff", false, Rule::kScale, g_draw_distance);
     Add(kParticleLod, kParticleLodSite, "particles' LOD distance", false, Rule::kScale, g_draw_distance);
@@ -898,6 +1158,7 @@ void ss_quality_start() { CreateThread(nullptr, 0, QualityWorker, nullptr, 0, nu
 // patch.cpp's present hook (the game's thread, between two frames).
 void ss_quality_present() {
   if (g_props) PropsPresent();
+  SplitDetailPresent();
   // A Reset or a state block may have set samplers behind the hook's back: what was sent is not known any more.
   for (Sampler& s : g_samplers) s.sent_min = s.sent_aniso = kUnsent;
 }

@@ -625,7 +625,7 @@ seconds.
 Log: `[boot]` lines, one per front-end step (screen, top layer, save step), `title screen: Press Start passed ...`
 and `main menu reached after N s with no button pressed`, or why it handed off.
 
-### Texture filtering and detail (`anisotropy`, `draw_distance`, `shadow_distance`, `opponent_cars`; `src/quality.cpp`)
+### Texture filtering and detail (`anisotropy`, `draw_distance`, `split_screen_detail`, `shadow_distance`, `opponent_cars`; `src/quality.cpp`)
 
 Keys and values as the port's settings rows; `anisotropy` defaults to `game` (PC ORIGINAL), the
 others as the port. `anisotropy` takes slot 69 (`SetSamplerState`) of the same
@@ -659,7 +659,16 @@ the `Lighting/CSM_Max/Settings` tweaks; the level's own numbers at LOW / MEDIUM)
 every frame (0x88A3E0) and hands it to the shadow maps' compare and set-up methods; those two vtable slots of both shadow
 classes (0xC314DC, 0xC31944, in the game's read-only data) point at wrappers that pass on a copy with the two numbers
 times the factor. The cascade fit's slot gets a wrapper that gives the fit, for the call only, the split weight at
-which the first cascade ends where the game has it: the added distance goes to the last cascade. Log lines `[aniso]`,
+which the first cascade ends where the game has it: the added distance goes to the last cascade.
+`split_screen_detail = game | full` (default `game`, live in the overlay) runs from `ss_quality_present()` on the
+render thread while a split-screen race is active (`ss_game_state == 5`, or `< 0` at `fps = 30`, viewport count >= 2,
+verified against `0xD38A90`'s registration at `0xB81562`). It mirrors the active single-player scenery LODs (`0xD38A90..0xD38AB0`
+into `0xD38AB8..0xD38AD8`, including `mid` `0xD38A98 -> 0xD38AC0` and after any `draw_distance` scaling) and
+particle LODs (`0xD373CC..0xD373DC` into `0xD3741C..0xD3742C`), copies the active light rig's (`**0xD6F860`)
+dynamic light ranges (`+0x6EC..+0x6F8`) into `SplitScreen/Lights` (`0xD4777C..0xD47794`), and raises the rig's
+split-screen sun shadow (`+0x144/+0x148`) to `min(150 m, single_range)` with a `40 m` fadeout (while holding
+`shadow_distance`'s CSM wrappers at factor `1.0` in split screen so the single 1024x1024 cascade is not
+double-scaled). Original values are saved and restored when switched back to `game`. Log lines `[aniso]`,
 `[detail]`.
 Not done: shadow map resolution (the 1024x3072 atlas and 1024 viewports are immediates in code, 0x88BDDE / 0x88BE19 /
 0x88A5C6; the game's QUALITY option changes none of them). Findings and measurements: `docs/lod-shadow.md`.

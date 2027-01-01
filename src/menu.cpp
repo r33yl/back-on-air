@@ -199,6 +199,8 @@ const KeyInfo kKeys[] = {
     {"anisotropy", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "TEXTURE FILTERING",
      "Keeps the road and walls sharp at a distance. 16x costs almost nothing."},
     {"draw_distance", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "DRAW DISTANCE", "How far away scenery and other cars are drawn."},
+    {"split_screen_detail", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SPLIT-SCREEN DETAIL",
+     "Full: uses single-player scenery LODs, particles, track lights and longer sun shadows in split screen. Costs frame time."},
     {"visibility_lists", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SCENERY VISIBILITY",
      "By distance: things behind buildings are drawn too, so less pops in. Costs frame time."},
     {"shadow_distance", LEVEL_PLAYER, MENU_PAGE_GRAPHICS, "SHADOW DISTANCE", "How far away shadows are drawn."},

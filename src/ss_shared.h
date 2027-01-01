@@ -74,7 +74,7 @@ void ss_deband_start();                   // deband.cpp: the tone mapper's and g
 void* ss_deband_original(void* ps);       // deband.cpp: the game's shader behind one of its dither variants, else ps
 bool ss_deband_on();                      // deband.cpp: postfx.cpp's 8-bit writes add the same dither
 float ss_lodfade_drawing(int* old);       // lodfade.cpp: the share of the masked draw under way (-1: none), *old = the old mesh
-void ss_quality_present();                // quality.cpp: from the present hook: the props' draw distance
+void ss_quality_present();                // quality.cpp: from the present hook: props' draw distance, split_screen_detail, sampler cache
 void ss_quality_scene_begin(void* device, bool jittered);  // quality.cpp: TAA's texture LOD bias from the update ...
 void ss_quality_scene_end(void* device);                   // ... until the scene/UI split (postfx.cpp)
 void ss_ppicon_start();                  // ppicon.cpp: the Power Play icons' size (GitHub #3)
