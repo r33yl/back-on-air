@@ -1636,7 +1636,11 @@ BOOL WINAPI QuietGetKeyboardState(PBYTE state) {
     memset(state, 0, 256);
   } else if (r && state && ss_postfx_mirror_controls()) {
     std::swap(state[VK_LEFT], state[VK_RIGHT]);
-    std::swap(state['A'], state['D']);
+    const UINT vk_left = MapVirtualKeyA(0x1E, MAPVK_VSC_TO_VK);
+    const UINT vk_right = MapVirtualKeyA(0x20, MAPVK_VSC_TO_VK);
+    const UINT a = (vk_left > 0 && vk_left < 256) ? vk_left : static_cast<UINT>('A');
+    const UINT d = (vk_right > 0 && vk_right < 256) ? vk_right : static_cast<UINT>('D');
+    std::swap(state[a], state[d]);
   }
   if (r && state) ss_keyrepeat_keys(state);  // keyrepeat.cpp: the arrows mirrored onto the menu repeat rows' keys
   return r;

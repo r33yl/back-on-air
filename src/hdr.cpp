@@ -554,6 +554,7 @@ float g_part_share = 0.0f;
 IDirect3DTexture9* g_scene_depth = nullptr;  // the G-buffer's depth texture, from the frame's first lamp draw
 bool g_lamp_cleared = false;                 // the lamps' mask was drawn into this frame
 bool g_grade_seen = false;   // the colour grade drew onto the final target this frame: the scene is complete
+uint32_t g_grade_count = 0;  // split-screen: number of colour grade draws onto the final target this frame
 bool g_split_done = false;   // ... and the first draw onto it after that came (the scene/UI split)
 bool g_scene_done = false;   // the scene pass had its turn this frame
 bool g_scene_ok = false;     // ... and wrote the extra
@@ -1285,7 +1286,11 @@ void NoteDraw(IDirect3DDevice9* d) {
   if (!c || d != GameDevice()) return;
   if (c->kind == K_GRADE) {
     IDirect3DSurface9* f = nullptr;
-    if (OnFinal(d, &f)) g_grade_seen = true;
+    if (OnFinal(d, &f)) {
+      const uintptr_t vm = Readable(0xD66000, 4) ? Rd(0xD66000) : 0;
+      const uint32_t views = (vm && Readable(vm, 16)) ? (Rd(vm + 8) == 1 ? 1u : Rd(vm)) : 1u;
+      if (views <= 1u || ++g_grade_count >= views) g_grade_seen = true;
+    }
     return;
   }
   if (c->kind == K_COMPOSITE) {
@@ -3196,6 +3201,7 @@ void ss_hdr_before_reset(void* device) {
   g_tag_ref = -1;
   g_ntags = 0;
   g_scene_done = g_scene_ok = g_grade_seen = g_split_done = false;
+  g_grade_count = 0;
   if (device == g_r.dev) ReleaseDefaultPool();
 }
 
@@ -3221,6 +3227,28 @@ void ss_hdr_scene(void* device, void* final_surface) {
   g_t.cpu[0] += Secs(Qpc() - t0);
 }
 
+// postfx.cpp, after ss_hdr_scene when Mirror World is active: mirror g_r.extra horizontally in-place (using
+// g_r.masked as scratch, then swapping) so HDR highlights and the pre-UI luma match the mirrored scene.
+void ss_hdr_mirror_extra(void* device, void* mirror_ps, bool vsplit) {
+  if (!g_run || !g_scene_ok || !mirror_ps || !g_r.extra || !g_r.masked) return;
+  IDirect3DDevice9* d = static_cast<IDirect3DDevice9*>(device);
+  Scope sc(d);
+  if (!sc.ok) return;
+  IDirect3DSurface9* target = nullptr;
+  if (SUCCEEDED(g_r.masked->GetSurfaceLevel(0, &target)) && target) {
+    sc.States();
+    d->SetRenderTarget(0, target);
+    d->SetPixelShader(static_cast<IDirect3DPixelShader9*>(mirror_ps));
+    const float p0[4] = {vsplit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    d->SetPixelShaderConstantF(0, p0, 1);
+    Sampler(d, 0, g_r.extra, false);
+    Quad(d, g_r.w, g_r.h);
+    d->SetTexture(0, nullptr);
+    std::swap(g_r.extra, g_r.masked);
+    target->Release();
+  }
+}
+
 // postfx.cpp, at the game's EndScene: the scene pass if the frame had no split, then the mask pass.
 void ss_hdr_frame_end(void* device, void* final_surface) {
   if (!g_run) {
@@ -3230,6 +3258,7 @@ void ss_hdr_frame_end(void* device, void* final_surface) {
     g_ntags = 0;
     g_npd = g_probe_lights = 0;
     g_scene_done = g_grade_seen = g_split_done = false;
+    g_grade_count = 0;
     return;
   }
   IDirect3DDevice9* d = static_cast<IDirect3DDevice9*>(device);
@@ -3258,6 +3287,7 @@ void ss_hdr_frame_end(void* device, void* final_surface) {
   g_npd = g_probe_lights = 0;
   g_scene_done = g_scene_ok = false;
   g_grade_seen = g_split_done = false;
+  g_grade_count = 0;
   g_add_cleared = false;
 }
 

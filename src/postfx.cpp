@@ -103,8 +103,9 @@ bool g_hdr = false;  // HDR's hooks are in (hdr or hdr_ready at start): the fram
 int g_aa = AA_OFF;  // what the passes run with (render thread)
 float g_sharpen = 0.0f;
 bool g_mirror = false;
-volatile LONG g_in_race = 0;      // patch.cpp: true while in cInGameRunState (Mirror World stays off in menus)
-volatile LONG g_race_running = 0; // patch.cpp: true while race ticks advance (controls stay normal on pause menu)
+volatile LONG g_in_race = 0;          // patch.cpp (or 30 fps fallback): true while in cInGameRunState
+volatile LONG g_race_running = 0;     // patch.cpp (or 30 fps fallback): true while race ticks advance
+volatile LONG g_race_from_patch = 0;  // 1 once patch.cpp's StepReplacement drives g_in_race/g_race_running
 // The settings menu's change (ss_postfx_apply), taken over by the render thread at the next filtered frame.
 volatile LONG g_want_aa = AA_OFF;
 volatile float g_want_sharpen = 0.0f;
@@ -492,13 +493,19 @@ float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
 }
 )";
 // Mirror World: horizontal flip of the 3D scene under the 3D car HUD and UI.
-// c0.x > 0.5 in vertical split-screen: flip each left/right player half in place instead of swapping players.
+// p0.x > 0.5 in vertical split-screen: flip each left/right player half in place instead of swapping players.
+// p0.y > 0.0: per-pixel dither step when writing 16-bit TAA history directly to an 8-bit target (0 = off).
 const char kMirrorPs[] = R"(
 sampler2D src : register(s0);
 float4 p0 : register(c0);
-float4 main(float2 uv : TEXCOORD0) : COLOR {
+float4 main(float2 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
   float u = p0.x > 0.5 ? (uv.x < 0.5 ? 0.5 - uv.x : 1.5 - uv.x) : (1.0 - uv.x);
-  return tex2Dlod(src, float4(u, uv.y, 0.0, 0.0));
+  float4 c = tex2Dlod(src, float4(u, uv.y, 0.0, 0.0));
+  if (p0.y > 0.0) {
+    float n = frac(52.9829189 * frac(dot(vp, float2(0.06711056, 0.00583715))));
+    c.rgb += (n - 0.5) * p0.y;
+  }
+  return c;
 }
 )";
 
@@ -1243,6 +1250,31 @@ bool g_probe_on = false;
 // * Player name tags (Hud::cPlayerNames, 0x569860 -> 0x513C80 -> 0x513BB0): 20-byte XYZ+UV NDC quads drawn via
 //   DrawIndexedPrimitive with vdecl *(*(0xD67758)+0x20), mirrored in DrawIndexedHook (d3d9.dll vtable slot 82).
 bool g_mirror_vsplit = false;
+bool g_mirror_deferred = false;  // HDR active: mirror f and g_r.extra right after ss_hdr_scene()
+
+// Fallback for fps = 30 (MODE_OFF in patch.cpp, where StepReplacement does not run): detect cInGameController
+// and race tick progress directly once per frame at EndScene.
+void UpdateRaceStateFallback() {
+  if (g_race_from_patch != 0) return;
+  const uintptr_t ctrl = Readable(0xD66B24, 4) ? Rd(0xD66B24) : 0;
+  const uintptr_t race = Readable(0xD714D0, 4) ? Rd(0xD714D0) : 0;
+  const bool in_race = ctrl != 0 && race != 0 && Readable(ctrl, 0x1A748 + 4) && Rd(ctrl) == 0xBB642C;
+  bool race_running = false;
+  if (in_race) {
+    static uint32_t last_ticks = 0;
+    static int stale_frames = 99;
+    const uint32_t t = Rd(ctrl + 0x1A748);
+    if (t != last_ticks) {
+      last_ticks = t;
+      stale_frames = 0;
+    } else if (stale_frames < 99) {
+      ++stale_frames;
+    }
+    race_running = stale_frames < 4;
+  }
+  InterlockedExchange(&g_in_race, in_race ? 1 : 0);
+  InterlockedExchange(&g_race_running, (in_race && race_running) ? 1 : 0);
+}
 
 struct SavedIconRect {
   float* min_p;
@@ -1325,8 +1357,8 @@ constexpr int kDrawIndexedSlot = 82;
 
 HRESULT __attribute__((stdcall, force_align_arg_pointer)) DrawIndexedHook(
     IDirect3DDevice9* d, D3DPRIMITIVETYPE type, INT base_vtx, UINT min_vtx, UINT num_verts, UINT start_idx, UINT prim_count) {
-  if (ss_own_drawing == 0 && g_mirror && g_in_race != 0 && type == D3DPT_TRIANGLELIST && prim_count == 2 && num_verts == 4 &&
-      d == GameDevice()) {
+  if (ss_own_drawing == 0 && g_mirror && g_r.mirror_ps != nullptr && g_in_race != 0 && type == D3DPT_TRIANGLELIST &&
+      prim_count == 2 && num_verts == 4 && d == GameDevice()) {
     const uintptr_t q = Readable(0xD67758, 4) ? Rd(0xD67758) : 0;
     const uintptr_t want_vd = (q && Readable(q + 0x20, 4)) ? Rd(q + 0x20) : 0;
     if (want_vd) {
@@ -1359,7 +1391,16 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) DrawIndexedHook(
                     const float w = max_x - min_x;
                     if (min_x >= -1.5f && max_x <= 1.5f && w > 0.005f && w < 1.2f) {
                       // Hud::cPlayerNames right-aligns text to max_x (old 0x56988D hook negated xmm1 = max_x).
-                      const float dx = -2.0f * max_x;
+                      // In vertical split-screen with a full-screen viewport, reflect each player half around +-0.5.
+                      D3DVIEWPORT9 vp{};
+                      D3DSURFACE_DESC fdesc{};
+                      const bool full_vp_vsplit = g_mirror_vsplit && SUCCEEDED(d->GetViewport(&vp)) &&
+                                                  SUCCEEDED(f->GetDesc(&fdesc)) && vp.Width * 2u > fdesc.Width + 2u;
+                      float dx = -2.0f * max_x;
+                      if (full_vp_vsplit) {
+                        const float cx = (min_x + max_x) * 0.5f;
+                        dx = (cx < 0.0f ? -1.0f : 1.0f) - 2.0f * max_x;
+                      }
                       for (int i = 0; i < 4; ++i) v[i * 5] += dx;
                       static bool logged = false;
                       if (!logged) {
@@ -1429,7 +1470,7 @@ bool ReflectQuadForView(uint32_t view_idx, float* tl, float* tr, float* bl, floa
 }
 
 void __attribute__((thiscall, force_align_arg_pointer)) InfoBarRender3DHook(uint8_t* self, uint32_t view_idx) {
-  if (g_mirror && g_in_race != 0 && self) {
+  if (g_mirror && g_r.mirror_ps != nullptr && g_in_race != 0 && self) {
     float* tl = reinterpret_cast<float*>(self + 0x140);
     float* tr = reinterpret_cast<float*>(self + 0x150);
     float* bl = reinterpret_cast<float*>(self + 0x160);
@@ -1454,7 +1495,7 @@ void __attribute__((thiscall, force_align_arg_pointer)) InfoBarRender3DHook(uint
 
 void __attribute__((thiscall, force_align_arg_pointer)) PowerBarRender3DHook(uint8_t* self, uint32_t view_idx) {
   uint8_t* inner = self ? *reinterpret_cast<uint8_t* const*>(self + 0x60) : nullptr;
-  if (g_mirror && g_in_race != 0 && inner) {
+  if (g_mirror && g_r.mirror_ps != nullptr && g_in_race != 0 && inner) {
     float* tl = reinterpret_cast<float*>(inner + 0x44);
     float* tr = reinterpret_cast<float*>(inner + 0x54);
     float* bl = reinterpret_cast<float*>(inner + 0x64);
@@ -1925,13 +1966,24 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
     if (!g_mirror_carhud_hooked) HookMirrorCarHud();
   }
   const bool mirror_active = g_mirror && g_in_race != 0;
+  g_mirror_deferred = false;
   if (g_aa == AA_OFF && g_sharpen <= 0.0f && !mirror_active) return false;  // all off: the hooks pass the frame on
   D3DSURFACE_DESC desc;
   if (FAILED(f->GetDesc(&desc)) || desc.MultiSampleType != D3DMULTISAMPLE_NONE || !(desc.Usage & D3DUSAGE_RENDERTARGET)) return false;
+  const uintptr_t vm = Readable(kViewMgr, 4) ? Rd(kViewMgr) : 0;
+  const uint32_t views = (vm && Readable(vm, 16)) ? (Rd(vm + 8) == 1 ? 1u : Rd(vm)) : 1u;
   D3DVIEWPORT9 entry_vp{};
-  g_mirror_vsplit = SUCCEEDED(d->GetViewport(&entry_vp)) && entry_vp.Width > 0 && entry_vp.Width * 2u <= desc.Width + 2u;
+  g_mirror_vsplit = views >= 2u && SUCCEEDED(d->GetViewport(&entry_vp)) && entry_vp.Width > 0 &&
+                    entry_vp.Width * 2u <= desc.Width + 2u;
   if (!EnsureShaders(d) || !EnsureTargets(d, desc.Width, desc.Height, desc.Format)) return false;
   if (mirror_active) FlipMirrorIcons();
+  // When HDR is actively running, defer the horizontal flip until right after ss_hdr_scene(d, f) so HDR's ScenePass
+  // reads un-mirrored f alongside un-mirrored scene/bloom/lamp/additive captures, then both f and g_r.extra flip together.
+  const bool defer_mirror = mirror_active && g_r.mirror_ps != nullptr && g_hdr && ss_hdr_active();
+  if (defer_mirror) {
+    g_mirror_deferred = true;
+    if (g_aa == AA_OFF && g_sharpen <= 0.0f) return true;
+  }
   if (!g_t0) g_t0 = GetTickCount();
   PredOffDue();
 
@@ -1998,7 +2050,7 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
 
     const float texel[4] = {1.0f / g_r.w, 1.0f / g_r.h, g_sharpen, 0.0f};
     const float metrics[4] = {1.0f / g_r.w, 1.0f / g_r.h, float(g_r.w), float(g_r.h)};
-    const bool do_mirror = mirror_active && g_r.mirror_ps != nullptr;
+    const bool do_mirror = mirror_active && !defer_mirror && g_r.mirror_ps != nullptr;
     const bool after_aa = g_sharpen > 0.0f || do_mirror;
     IDirect3DSurface9* aa_out = after_aa ? mid : f;  // the AA result, mirrored/sharpened after when asked
     bool aa_done = g_aa != AA_OFF;  // false: the AA wrote nothing (TAA could not resolve this frame)
@@ -2065,7 +2117,8 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
     IDirect3DTexture9* cur_tex = !aa_done ? g_r.copy : aa_tex ? aa_tex : g_r.mid;
     if (do_mirror) {
       IDirect3DSurface9* mir_out = g_sharpen > 0.0f ? (cur_tex == g_r.copy ? mid : copy) : f;
-      const float mir_p0[4] = {g_mirror_vsplit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+      const float mir_dith = (mir_out == f && aa_tex != nullptr) ? DitherStep(f) : 0.0f;
+      const float mir_p0[4] = {g_mirror_vsplit ? 1.0f : 0.0f, mir_dith, 0.0f, 0.0f};
       d->SetPixelShaderConstantF(0, mir_p0, 1);
       Sampler(d, 0, cur_tex, false);
       Pass(d, mir_out, g_r.quad_vs, g_r.mirror_ps);
@@ -2103,6 +2156,55 @@ bool ApplyPasses(IDirect3DDevice9* d, IDirect3DSurface9* f) {
   SafeRelease(weights);
   SafeRelease(depth);
   return ok;
+}
+
+// Deferred Mirror World flip when HDR is active: runs right after ss_hdr_scene(d, f) so f and HDR's extra target
+// flip together before the 3D car HUD and Scaleform UI are drawn.
+void ApplyDeferredMirror(IDirect3DDevice9* d, IDirect3DSurface9* f) {
+  if (!g_mirror_deferred) return;
+  g_mirror_deferred = false;
+  if (!g_r.mirror_ps || !g_r.copy || !g_r.sb || !f) return;
+  IDirect3DSurface9* copy = nullptr;
+  if (FAILED(g_r.copy->GetSurfaceLevel(0, &copy)) || !copy) return;
+  IDirect3DSurface9* rt0 = nullptr;
+  IDirect3DSurface9* ds = nullptr;
+  ++ss_own_drawing;
+  const bool captured = SUCCEEDED(g_r.sb->Capture());
+  if (captured) {
+    d->GetRenderTarget(0, &rt0);
+    d->GetDepthStencilSurface(&ds);
+    if (SUCCEEDED(d->StretchRect(f, nullptr, copy, nullptr, D3DTEXF_NONE))) {
+      d->SetDepthStencilSurface(nullptr);
+      d->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+      d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+      d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+      d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+      d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+      d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+      d->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE, FALSE);
+      d->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+      d->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+      d->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+      d->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+      d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+      d->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+      d->SetRenderState(D3DRS_FOGENABLE, FALSE);
+      d->SetVertexDeclaration(g_r.decl);
+      const float mir_p0[4] = {g_mirror_vsplit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+      d->SetPixelShaderConstantF(0, mir_p0, 1);
+      Sampler(d, 0, g_r.copy, false);
+      Pass(d, f, g_r.quad_vs, g_r.mirror_ps);
+      d->SetTexture(0, nullptr);
+    }
+    if (rt0) d->SetRenderTarget(0, rt0);
+    d->SetDepthStencilSurface(ds);
+    g_r.sb->Apply();
+  }
+  --ss_own_drawing;
+  SafeRelease(rt0);
+  SafeRelease(ds);
+  SafeRelease(copy);
+  ss_hdr_mirror_extra(d, g_r.mirror_ps, g_mirror_vsplit);
 }
 
 // ----------------------------------------------------------------------------------------------------------- hooks
@@ -2165,6 +2267,7 @@ void __attribute__((thiscall, force_align_arg_pointer)) BeginDisplayHook(void* s
         // HDR's scene pass (hdr.cpp): after the anti-aliasing and the sharpening, so the luma it keeps of the graded
         // picture is the one the UI is then drawn over. The extra light itself is not anti-aliased.
         if (g_hdr) ss_hdr_scene(d, f);
+        if (g_mirror_deferred) ApplyDeferredMirror(d, f);
       }
       rt->Release();
     }
@@ -2182,6 +2285,10 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) EndSceneHook(IDirect3D
         if (!g_n.said_whole) ss_log("[postfx] first frame with no UI filtered whole (at EndScene)");
         g_n.said_whole = true;
       }
+      if (g_mirror_deferred && f) {
+        if (g_hdr) ss_hdr_scene(d, f);
+        ApplyDeferredMirror(d, f);
+      }
     } else if (!g_frame_done) {
       ++g_n.skipped;
     }
@@ -2190,8 +2297,10 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) EndSceneHook(IDirect3D
     // HDR (hdr.cpp): the scene pass when the frame had no split, then the mask pass on the finished frame.
     if (g_hdr) ss_hdr_frame_end(d, FinalSurface());
     RestoreMirrorIcons();
+    g_mirror_deferred = false;
     g_frame_done = g_frame_display = false;
     g_grade_count = 0;
+    UpdateRaceStateFallback();
     ++g_frame_no;
     if (g_gpu) GpuRead(d);
     Report();
@@ -2201,6 +2310,7 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) EndSceneHook(IDirect3D
 
 HRESULT __attribute__((stdcall, force_align_arg_pointer)) ResetHook(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* pp) {
   RestoreMirrorIcons();
+  g_mirror_deferred = false;
   if (d == g_r.dev) ReleaseDefaultPool();  // default-pool objects and state blocks must be gone before a Reset
   g_grade_count = 0;
   ForgetDepth();
@@ -2266,16 +2376,18 @@ bool HookDevice() {
     ss_log("[postfx] cannot write SetDepthStencilSurface's slot (error %lu); SMAA's predication only sees the depth bound at the split", GetLastError());
   // DrawIndexedPrimitive (slot 82), for Mirror World player name tags (Hud::cPlayerNames): fast-path pass-through
   // unless Mirror World is active in a race and the draw is a single 4-vertex 2-triangle quad.
+  // Swapped atomically under ss_write_word's lock (as lodfade.cpp does) so concurrent threads chain cleanly.
   if (Readable(reinterpret_cast<uintptr_t>(vt), (kDrawIndexedSlot + 1) * 4)) {
     const uint32_t di = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&DrawIndexedHook));
-    static uint32_t* di_vt = nullptr;
-    if (vt != di_vt && vt[kDrawIndexedSlot] != di) {
+    if (vt[kDrawIndexedSlot] != di) {
       g_draw_indexed = reinterpret_cast<DrawIndexedFn>(vt[kDrawIndexedSlot]);
-      di_vt = vt;
-    }
-    if (!put(&vt[kDrawIndexedSlot], di, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(g_draw_indexed)))) {
-      g_draw_indexed = nullptr;
-      ss_log("[postfx] cannot write DrawIndexedPrimitive's slot (error %lu); player name tags will not mirror in Mirror World", GetLastError());
+      uintptr_t prev = 0;
+      if (ss_write_word(&vt[kDrawIndexedSlot], di, &prev)) {
+        if (prev && prev != di) g_draw_indexed = reinterpret_cast<DrawIndexedFn>(prev);
+      } else {
+        g_draw_indexed = nullptr;
+        ss_log("[postfx] cannot write DrawIndexedPrimitive's slot (error %lu); player name tags will not mirror in Mirror World", GetLastError());
+      }
     }
   }
   // SetVertexShaderConstantF, for TAA's jitter (passes everything on while no frame is being jittered): without it
@@ -2434,6 +2546,7 @@ void ss_postfx_split(void* device, void* final_surface) {
     g_n.said_under_ui = true;
   }
   ss_hdr_scene(d, f);
+  if (g_mirror_deferred) ApplyDeferredMirror(d, f);
 }
 
 // picture.cpp: right after the colour grade pass finishes onto the final target, before the game draws the 3D car HUD
@@ -2456,6 +2569,7 @@ void ss_postfx_after_grade() {
         g_n.said_under_ui = true;
       }
       if (g_hdr) ss_hdr_scene(d, f);
+      if (g_mirror_deferred) ApplyDeferredMirror(d, f);
     }
   }
   rt->Release();
@@ -2497,10 +2611,11 @@ bool ss_postfx_apply(const char* key, const char* value) {
 int ss_postfx_taa_frame() { return g_jit.on ? static_cast<int>(g_taa.seq & 0x7FFFFFFF) : -1; }
 
 // pad.cpp / menu.cpp: true while Mirror World is active in an unpaused race so horizontal inputs match the flipped screen.
-bool ss_postfx_mirror_controls() { return g_mirror && g_r.decl != nullptr && g_in_race != 0 && g_race_running != 0; }
+bool ss_postfx_mirror_controls() { return g_mirror && g_r.mirror_ps != nullptr && g_in_race != 0 && g_race_running != 0; }
 
 // patch.cpp: called every update with whether the game is in cInGameRunState and whether race ticks are advancing.
 void ss_postfx_set_in_race(bool in_race, bool running) {
+  InterlockedExchange(&g_race_from_patch, 1);
   InterlockedExchange(&g_in_race, in_race ? 1 : 0);
   InterlockedExchange(&g_race_running, (in_race && running) ? 1 : 0);
 }

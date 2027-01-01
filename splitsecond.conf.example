@@ -374,8 +374,9 @@ lens_flare = game
 explosion_shake = game
 
 # Mirror World (overlay: GAME > MIRROR WORLD): off = normal; on = flips races horizontally (track, steering, Power Play
-# icons and 3D car HUD; works in split-screen; menus and pause stay normal). Changes at once from the menu. Default off.
-# (SS_MIRROR_WORLD)
+# icons and 3D car HUD; works in split-screen and HDR; menus and pause stay normal; on keyboard mirrors the default
+# steering keys, arrows and A/D). Changes at once from the menu (unless aa = off, sharpen = 0, hdr = false and
+# hdr_ready = false at start, in which case it needs a restart). Default off. (SS_MIRROR_WORLD)
 mirror_world = off
 
 # Scenery mesh changes (the port's LOD SMOOTHING): off = the game's one-frame switch between an object's simple and

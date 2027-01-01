@@ -103,6 +103,7 @@ void ss_hdr_after_reset(void* device);    // from display.cpp, after a Reset tha
 void ss_postfx_split(void* device, void* final_surface);   // postfx.cpp: hdr.cpp found the scene/UI split (earlier than postfx's own)
 bool ss_camera_depth(float* a, float* b);  // postfx.cpp: the scene camera's depth = a + b / distance (false: no single perspective camera)
 void ss_hdr_scene(void* device, void* final_surface);      // from postfx.cpp at the scene/UI split: the scene pass
+void ss_hdr_mirror_extra(void* device, void* mirror_ps, bool vsplit);  // postfx.cpp: mirror HDR extra target for Mirror World
 void ss_hdr_frame_end(void* device, void* final_surface);  // from postfx.cpp at the game's EndScene: the mask pass
 void ss_hdr_menu_rows(void* device);      // from menu.cpp when the overlay opens: registers the HDR rows where HDR can be had
 bool ss_hdr_active();                     // the output is HDR10 now (or forced by the test aid)
