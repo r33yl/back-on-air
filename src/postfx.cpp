@@ -2103,6 +2103,15 @@ bool IsGradeShader(IDirect3DPixelShader9* ps) {
   return is_grade;
 }
 
+bool IsLastSplitView(IDirect3DDevice9* d, IDirect3DSurface9* f) {
+  D3DVIEWPORT9 vp{};
+  D3DSURFACE_DESC desc{};
+  if (!d || !f || FAILED(d->GetViewport(&vp)) || FAILED(f->GetDesc(&desc))) return true;
+  // In split screen, View 0 draws to the top half (Y+H < desc.Height) or left half (X+W < desc.Width).
+  // Wait until View 1 reaches the bottom-right edge (or a full-target viewport is bound) before splitting.
+  return (vp.X + vp.Width >= desc.Width) && (vp.Y + vp.Height >= desc.Height);
+}
+
 HRESULT __attribute__((stdcall, force_align_arg_pointer)) DrawIndexedHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minv, UINT numv, UINT start, UINT prims) {
   if (g_ao == ss_ao::AO_OFF || g_frame_done || prims != 2 || ss_own_drawing != 0 || d != GameDevice())
     return g_draw_indexed(d, t, base, minv, numv, start, prims);
@@ -2114,7 +2123,7 @@ HRESULT __attribute__((stdcall, force_align_arg_pointer)) DrawIndexedHook(IDirec
       IDirect3DSurface9* rt = nullptr;
       if (SUCCEEDED(d->GetRenderTarget(0, &rt)) && rt) {
         f = FinalSurface();
-        split = f && rt == f;
+        split = f && rt == f && IsLastSplitView(d, f);
         rt->Release();
       }
     }
