@@ -1727,8 +1727,9 @@ std::shared_ptr<SsShaderJob> Submit(const Mode& m) {
     j->Add(kKuwaharaTensorPs, "main", "ps_3_0", kOptimise3);
     j->Add(kKuwaharaBlurXPs, "main", "ps_3_0", kOptimise3);
     j->Add(kKuwaharaBlurYPs, "main", "ps_3_0", kOptimise3);
-    // O3 optimizes the loop well and is cached to disk in shader-cache\ after the first compile (~0.5 s).
-    j->Add(kKuwaharaPs, "main", "ps_3_0", kOptimise3);
+    // D3DXSHADER_OPTIMIZATION_LEVEL1 (0): d3dx9_42.dll takes ~26 s at O2/O3 on the nested 8-sector loop,
+    // while O1 compiles in ~0.34 s and actually emits slightly fewer instructions (380 vs 384 slots).
+    j->Add(kKuwaharaPs, "main", "ps_3_0", 0);
   } else if (m.vf == VF_NOIR_RED) {
     j->Add(kNoirRedPs, "main", "ps_3_0", kOptimise3);
   } else if (m.vf == VF_OLD_FILM) {
