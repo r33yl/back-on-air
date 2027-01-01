@@ -4142,6 +4142,15 @@ void ss_postfx_split(void* device, void* final_surface) {
   IDirect3DDevice9* d = static_cast<IDirect3DDevice9*>(device);
   IDirect3DSurface9* f = static_cast<IDirect3DSurface9*>(final_surface);
   if (d != GameDevice() || !f || f != FinalSurface()) return;
+  // In split screen, the colour grade runs once per player view; wait until the last view is graded so
+  // scenefx.cpp / hdr.cpp do not split after Player 1 and skip Player 2.
+  const uintptr_t vm_va = ss_addr(kViewMgr);
+  const uintptr_t vm = (vm_va && Readable(vm_va, 4)) ? Rd(vm_va) : 0;
+  if (vm && Readable(vm, 16)) {
+    const uint32_t views = Rd(vm + 8) == 1 ? 1u : Rd(vm);
+    const uint32_t idx = Rd(vm + 0xC);
+    if (views > 1u && idx + 1u < views) return;
+  }
   g_frame_done = true;
   if (Apply(d, f)) {
     ++g_n.under_ui;
