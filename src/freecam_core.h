@@ -16,7 +16,6 @@ constexpr float kDegToRad = kPi / 180.0f;
 constexpr float kRadToDeg = 180.0f / kPi;
 
 constexpr float kPitchLimit = 89.0f * kDegToRad;
-constexpr float kRollLimit = 180.0f * kDegToRad;
 constexpr float kSpeedMin = 1.0f;
 constexpr float kSpeedMax = 250.0f;
 constexpr float kFovScaleMin = 0.25f;
@@ -25,10 +24,12 @@ constexpr float kFovScaleMax = 1.60f;
 // Exponential damping rates (1/s) for Smooth modes. Frame-rate independent: alpha = 1 - exp(-rate * dt).
 constexpr float kSoftMoveDamp = 5.0f;
 constexpr float kSoftRotDamp = 9.0f;
-constexpr float kSoftFovDamp = 10.0f;
+constexpr float kSoftRollDamp = 6.0f;
+constexpr float kSoftFovDamp = 6.0f;
 constexpr float kCinemaMoveDamp = 2.5f;
 constexpr float kCinemaRotDamp = 5.0f;
-constexpr float kCinemaFovDamp = 5.0f;
+constexpr float kCinemaRollDamp = 2.5f;
+constexpr float kCinemaFovDamp = 2.5f;
 
 enum SmoothMode {
   kSmoothOff = 0,     // instant start/stop and rotation
@@ -239,6 +240,8 @@ struct State {
   }
 
   void ResetRollAndFov() {
+    // Wrap current roll into [-pi, pi] so smooth reset levels the horizon via the shortest arc.
+    roll = std::remainder(roll, 2.0f * kPi);
     target_roll = 0.0f;
     target_fov_scale = 1.0f;
     if (smooth_mode == kSmoothOff) {
@@ -283,21 +286,26 @@ struct State {
     target_yaw += in.mouse_dx;
     target_pitch = Clamp(target_pitch + in.mouse_dy, -kPitchLimit, kPitchLimit);
     constexpr float kRollSpeed = 1.3f;  // rad/s
-    target_roll = Clamp(target_roll + in.roll_dir * kRollSpeed * dt, -kRollLimit, kRollLimit);
+    target_roll += in.roll_dir * kRollSpeed * dt;
 
-    constexpr float kFovSpeed = 0.65f;  // scale/s
-    target_fov_scale = Clamp(target_fov_scale + in.fov_dir * kFovSpeed * dt, kFovScaleMin, kFovScaleMax);
+    // Multiplicative (logarithmic) zoom so zooming in and out have identical perceptual speed at any FOV scale.
+    constexpr float kFovLogSpeed = 0.75f;  // log-scale/s
+    target_fov_scale = Clamp(target_fov_scale * std::exp(in.fov_dir * kFovLogSpeed * dt), kFovScaleMin, kFovScaleMax);
 
     const bool cinema = (smooth_mode == kSmoothCinema);
     if (smooth_mode != kSmoothOff) {
       const float rot_damp = cinema ? kCinemaRotDamp : kSoftRotDamp;
+      const float roll_damp = cinema ? kCinemaRollDamp : kSoftRollDamp;
       const float fov_damp = cinema ? kCinemaFovDamp : kSoftFovDamp;
       const float ar = 1.0f - std::exp(-rot_damp * dt);
       yaw += (target_yaw - yaw) * ar;
       pitch += (target_pitch - pitch) * ar;
-      roll += (target_roll - roll) * ar;
+      const float aroll = 1.0f - std::exp(-roll_damp * dt);
+      roll += (target_roll - roll) * aroll;
       const float af = 1.0f - std::exp(-fov_damp * dt);
-      fov_scale += (target_fov_scale - fov_scale) * af;
+      const float log_cur = std::log(std::max(fov_scale, 1e-4f));
+      const float log_tgt = std::log(std::max(target_fov_scale, 1e-4f));
+      fov_scale = Clamp(std::exp(log_cur + (log_tgt - log_cur) * af), kFovScaleMin, kFovScaleMax);
     } else {
       yaw = target_yaw;
       pitch = target_pitch;

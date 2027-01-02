@@ -263,6 +263,7 @@ bool g_race_cams_hooked = false;
 bool g_cam_modes_hooked = false;
 bool g_race_cam_ran_this_step = false;
 uintptr_t g_owner_cam_self = 0;  // in split-screen, bind freecam to player 1's camera instance only
+uintptr_t g_other_cam_self = 0;  // player 2's camera instance (never allowed to steal freecam if P1 crashes)
 
 struct SavedCamState {
   uintptr_t ptr = 0;
@@ -325,11 +326,8 @@ void WriteCameraStateStruct(uintptr_t st_va) {
     memcpy(reinterpret_cast<void*>(st_va + 0x48), &f2, 4);
   }
 
-  // Set native near-plane override inside cGameCameraState BEFORE 0x4B8DD0 runs, so static sectors,
-  // dynamic cars, and deferred sun shadows all share the exact same depth range (0.20 m for close-ups).
-  *reinterpret_cast<volatile uint8_t*>(st_va + 0x60) = 1;
-  const float near_z = 0.20f;
-  memcpy(reinterpret_cast<void*>(st_va + 0x64), &near_z, 4);
+  // Leave the game's own near plane untouched: overriding cGameCameraState +0x60/+0x64 to 0.20 m shifts
+  // sun-shadow projection and lighting in split-screen.
 }
 
 void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamState& saved) {
@@ -365,6 +363,7 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
     g_st.Exit();
     g_have_base_fov = false;
     g_owner_cam_self = 0;
+    g_other_cam_self = 0;
     g_saved_other.valid = false;
     ss_log("[freecam] exited");
     PublishAtomicFlags(IsMultiplayer());
@@ -372,6 +371,7 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
   if (g_want_enter && st && Readable(st, kStateSize)) {
     g_want_enter = false;
     g_owner_cam_self = self_va;
+    g_other_cam_self = 0;
     g_saved_other.valid = false;
     freecam::Vec3 p, left, up, fwd;
     memcpy(&p, reinterpret_cast<const void*>(st + 0x04), 12);
@@ -387,21 +387,24 @@ void HandleRaceCamUpdate(void* self, void* arg, RaceCamUpdateFn orig, SavedCamSt
     PublishAtomicFlags(IsMultiplayer());
   }
   if (g_st.active && st && Readable(st, kStateSize)) {
-    if (g_owner_cam_self == 0) g_owner_cam_self = self_va;
+    if (g_owner_cam_self == 0 && self_va != g_other_cam_self) g_owner_cam_self = self_va;
     if (self_va == g_owner_cam_self) {
       memcpy(saved.bytes, reinterpret_cast<const void*>(st), kStateSize);
       saved.ptr = st;
       saved.valid = true;
       WriteCameraStateStruct(st);
       g_race_cam_ran_this_step = true;
-    } else if (g_paused_flag) {
-      if (g_saved_other.valid && st == g_saved_other.ptr) {
-        memcpy(reinterpret_cast<void*>(st), g_saved_other.bytes, kStateSize);
+    } else {
+      g_other_cam_self = self_va;
+      if (g_paused_flag) {
+        if (g_saved_other.valid && st == g_saved_other.ptr) {
+          memcpy(reinterpret_cast<void*>(st), g_saved_other.bytes, kStateSize);
+        }
+      } else if (IsCamStateSane(st)) {
+        memcpy(g_saved_other.bytes, reinterpret_cast<const void*>(st), kStateSize);
+        g_saved_other.ptr = st;
+        g_saved_other.valid = true;
       }
-    } else if (IsCamStateSane(st)) {
-      memcpy(g_saved_other.bytes, reinterpret_cast<const void*>(st), kStateSize);
-      g_saved_other.ptr = st;
-      g_saved_other.valid = true;
     }
   }
   LeaveCriticalSection(&g_cs);
@@ -573,6 +576,7 @@ void PollInputAndUpdate(HWND hwnd) {
     g_saved_bumper.valid = false;
     g_saved_other.valid = false;
     g_owner_cam_self = 0;
+    g_other_cam_self = 0;
     if (g_st.active) {
       g_st.Exit();
       g_want_enter = false;
@@ -920,7 +924,8 @@ void DrawHints(IDirect3DDevice9* dev, bool mp) {
       }
       snprintf(line2, sizeof line2, "SMOOTH: %s  |  %s", freecam::SmoothModeLabel(g_st.smooth_mode),
                freecam::InputModeLabel(g_st.input_mode));
-      int roll_deg = static_cast<int>(std::lround(g_st.roll * freecam::kRadToDeg));
+      int roll_deg = static_cast<int>(std::lround(std::remainder(g_st.roll, 2.0f * freecam::kPi) * freecam::kRadToDeg));
+      if (roll_deg == -180) roll_deg = 180;
       if (roll_deg == 0) roll_deg = 0;
       snprintf(line3, sizeof line3, "SPD %.0f  FOV %.0f%%  ROLL %d\xB0", g_st.speed, g_st.fov_scale * 100.0f,
                roll_deg);
@@ -972,6 +977,7 @@ void ss_freecam_after_update() {
     g_st.Exit();
     g_have_base_fov = false;
     g_owner_cam_self = 0;
+    g_other_cam_self = 0;
     g_saved_other.valid = false;
     ss_log("[freecam] exited");
     PublishAtomicFlags(IsMultiplayer());
@@ -1003,7 +1009,6 @@ void ss_freecam_after_update() {
   }
 
   Sync2dHudMovie();
-  if (g_st.active && !g_race_cam_ran_this_step) g_owner_cam_self = 0;
   g_race_cam_ran_this_step = false;
   LeaveCriticalSection(&g_cs);
 }

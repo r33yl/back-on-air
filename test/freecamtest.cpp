@@ -163,6 +163,48 @@ int main() {
     CHECK(s.input_mode == kInputCarAndCam, "input mode restored on re-enter");
   }
 
+  // 6. Logarithmic zoom is symmetric (in then out returns to 1.0) and roll/zoom damping scales with smooth mode.
+  {
+    State s;
+    s.active = true;
+    s.smooth_mode = kSmoothOff;
+    Input in;
+    in.fov_dir = -1.0f;
+    for (int i = 0; i < 30; ++i) s.Update(in, 1.0f / 60.0f);
+    CHECK(s.fov_scale < 0.8f, "zoomed in: %.3f", s.fov_scale);
+    in.fov_dir = +1.0f;
+    for (int i = 0; i < 30; ++i) s.Update(in, 1.0f / 60.0f);
+    CHECK(Near(s.fov_scale, 1.0f, 1e-3f), "symmetric zoom in/out returned to 1.0: %.4f", s.fov_scale);
+
+    State soft, cinema;
+    soft.active = cinema.active = true;
+    soft.smooth_mode = kSmoothSoft;
+    cinema.smooth_mode = kSmoothCinema;
+    Input ri;
+    ri.roll_dir = 1.0f;
+    ri.fov_dir = -1.0f;
+    for (int i = 0; i < 15; ++i) {
+      soft.Update(ri, 1.0f / 60.0f);
+      cinema.Update(ri, 1.0f / 60.0f);
+    }
+    CHECK(cinema.roll > 0.0f && cinema.roll < soft.roll, "cinema roll ramps slower than soft: %.3f vs %.3f",
+          cinema.roll, soft.roll);
+    CHECK(cinema.fov_scale < 1.0f && cinema.fov_scale > soft.fov_scale, "cinema zoom ramps slower than soft: %.3f vs %.3f",
+          cinema.fov_scale, soft.fov_scale);
+
+    // Infinite roll spins past 360 deg and ResetRollAndFov wraps into [-pi, pi] for shortest-arc recovery.
+    State spin;
+    spin.active = true;
+    spin.smooth_mode = kSmoothOff;
+    Input si;
+    si.roll_dir = 1.0f;
+    for (int i = 0; i < 400; ++i) spin.Update(si, 1.0f / 60.0f);
+    CHECK(spin.roll > 2.0f * kPi, "infinite roll passed 360 deg: %.2f rad", spin.roll);
+    spin.smooth_mode = kSmoothSoft;
+    spin.ResetRollAndFov();
+    CHECK(std::fabs(spin.roll) <= kPi + 1e-4f && Near(spin.target_roll, 0.0f), "reset wrapped roll: %.3f", spin.roll);
+  }
+
   if (g_fail) {
     printf("%d check(s) failed\n", g_fail);
     return 1;

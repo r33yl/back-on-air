@@ -906,9 +906,9 @@ latched until released so the game's pause menu does not open).
   vtable slot 5 updates in `.rdata` are wrapped via `ss_write_word`. Each tick restores the saved `cGameCameraState`
   (`0x68` bytes at `[camera+4]`) before calling the original update so the background chase camera keeps tracking the
   car, then writes the freecam pose (`+0x04` Pos, `+0x14`/`+0x24`/`+0x34` Left/Up/Forward in the engine's right-handed
-  world), frozen base FOV scaled by user zoom (`+0x44`/`+0x48`, suppressing speed-dependent FOV widening), and native
-  near-plane override (`+0x60 = 1`, `+0x64 = 0.20` m) before `0x4B8DD0` builds the render camera, frustum culling
-  (`0x4B1C20`), dynamic car visibility, and sun shadow cascades. For non-race cameras (track intro, crash/takedown
+  world) and frozen base FOV scaled by user zoom (`+0x44`/`+0x48`, suppressing speed-dependent FOV widening) before
+  `0x4B8DD0` builds the render camera, frustum culling (`0x4B1C20`), dynamic car visibility, and sun shadow cascades
+  (the game's native near plane is left untouched so split-screen shadows and lighting stay aligned). For non-race cameras (track intro, crash/takedown
   cameras, finish) a fallback writes the same `cGameCameraState` directly into the director's output buffer
   `[[ctrl+0x14]+0x2C]+0x43C` (and syncs `ctrl+0x1A64C` for streaming). Car-driven screen-space motion blur is
   suppressed in `src/picture.cpp` while freecam is active.
