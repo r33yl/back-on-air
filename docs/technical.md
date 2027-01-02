@@ -711,12 +711,13 @@ dithered. Off: nothing is hooked. The menu (GRAPHICS, SMOOTH GRADIENTS) changes 
 
 ### Tone mapping (`tonemap`; `src/tonemap.cpp`, `src/tonemap_core.h`)
 
-`tonemap = game | aces | agx | agx_punchy` (default `game`; overlay GRAPHICS > TONE MAPPING; `SS_TONEMAP`). Replaces the
+`tonemap = game | gt | aces | agx | agx_punchy` (default `game`; overlay GRAPHICS > TONE MAPPING; `SS_TONEMAP`). Replaces the
 game's ps_3_0 tone mapper shader (`SSFilmicToneMapper_Consts` / `SSToneMapper_Consts`) at `SetPixelShader` (slot 107,
 chained via `ss_write_word`) with an HLSL variant compiled off-thread by `shadercache.cpp`. Runs directly on the
 16-bit float HDR scene before 8-bit clipping, with zero extra render passes and zero extra VRAM:
 
 * `game`: untouched (the hook exits immediately with no work and no `AddRef` calls).
+* `gt`: Hajime Uchimura's GT filmic curve (CEDEC 2017) with linear mid-tones and smooth exponential shoulder.
 * `aces`: Stephen Hill's fitted ACES (sRGB → AP1 → RRT+ODT → sRGB).
 * `agx`: Troy Sobotka's AgX (base look) for hue-preserving highlight roll-off without doubling the game LUT's contrast.
 * `agx_punchy`: AgX with the Punchy look (more contrast and saturation).

@@ -362,6 +362,7 @@ const ValueInfo kValues[] = {
     {"aa", "taa_high", nullptr, "TAA after SMAA: cleaner where cars pass and places come into view. Can smear in motion."},
     {"lod_smoothing", "high", nullptr, "Fades scenery in and out over a longer time instead of letting it pop."},
     {"tonemap", "game", nullptr, "The game's original 2010 tone mapper."},
+    {"tonemap", "gt", nullptr, "GT (Uchimura): balanced filmic curve with natural mid-tones and smooth highlight roll-off."},
     {"tonemap", "aces", nullptr, "ACES Filmic: higher contrast with warm, cinematic highlight roll-off."},
     {"tonemap", "agx", nullptr, "AgX: modern filmic roll-off that keeps clean hues on fire, brake lights and bright skies."},
     {"tonemap", "agx_punchy", nullptr, "AgX Punchy: the same clean highlights as AgX with more contrast and saturation."},

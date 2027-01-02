@@ -6,10 +6,11 @@
 // off-thread via shadercache.cpp) lets us apply modern filmic tone mapping directly on the float HDR scene before
 // 8-bit clipping, with zero extra render passes and zero extra VRAM:
 //
-//   tonemap = game | aces | agx | agx_punchy   (default: game)   SS_TONEMAP
+//   tonemap = game | gt | aces | agx | agx_punchy   (default: game)   SS_TONEMAP
 //
 // Modes:
 //   * game:    untouched (hook exits immediately with zero work)
+//   * gt:      Hajime Uchimura's GT filmic curve (CEDEC 2017): natural linear mid-tones and smooth exponential shoulder
 //   * aces:    Stephen Hill's fitted ACES (sRGB -> AP1 -> RRT+ODT -> sRGB): cinematic contrast and warm highlight roll-off
 //   * agx:     Troy Sobotka's AgX (base look): clean, hue-preserving highlight desaturation without doubling the LUT's contrast
 //   * agx_punchy: AgX with Sobotka's Punchy look (more contrast and saturation)
@@ -32,6 +33,7 @@ enum Mode {
   kAces = 1,
   kAgx = 2,
   kAgxPunchy = 3,
+  kGt = 4,
 };
 
 inline Mode ParseMode(const std::string& raw) {
@@ -40,6 +42,7 @@ inline Mode ParseMode(const std::string& raw) {
     if (!std::isspace(static_cast<unsigned char>(c))) s.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
   }
   if (s == "aces" || s == "aces_filmic") return kAces;
+  if (s == "gt" || s == "uchimura") return kGt;
   if (s == "agx") return kAgx;
   if (s == "agx_punchy" || s == "punchy") return kAgxPunchy;
   return kGame;
@@ -48,6 +51,7 @@ inline Mode ParseMode(const std::string& raw) {
 inline const char* ModeName(int m) {
   switch (m) {
     case kAces: return "aces";
+    case kGt: return "gt";
     case kAgx: return "agx";
     case kAgxPunchy: return "agx_punchy";
     default: return "game";
@@ -265,6 +269,27 @@ float3 ToneMapAgX(float3 color, bool punchy) {
   return pow(max(val, 1e-10), 2.2);
 }
 
+// Hajime Uchimura's GT filmic curve (CEDEC 2017): linear mid-tones, gentle toe, smooth exponential shoulder.
+float3 ToneMapGT(float3 x) {
+  const float P = 1.0;
+  const float a = 1.0;
+  const float m = 0.22;
+  const float l = 0.40;
+  const float c = 1.33;
+  const float l0 = ((P - m) * l) / a;
+  const float S0 = m + l0;
+  const float S1 = m + a * l0;
+  const float C2 = (a * P) / (P - S1);
+  const float CP = -C2 / P;
+  float3 w0 = 1.0 - smoothstep(0.0, m, x);
+  float3 w2 = step(m + l0, x);
+  float3 w1 = 1.0 - w0 - w2;
+  float3 T = m * pow(max(x, 1e-10) / m, c);
+  float3 L = m + a * (x - m);
+  float3 S = P - (P - S1) * exp(CP * (x - S0));
+  return saturate(T * w0 + L * w1 + S * w2);
+}
+
 )";
 
   if (deband) {
@@ -299,6 +324,9 @@ float4 main(float4 uv : TEXCOORD0, float2 vp : VPOS) : COLOR {
   // Per-operator mid-grey compensation so each curve maps 0.18 -> ~0.18 (matching the game's brightness).
   if (mode == kAces) {
     s += "  float3 tm = ToneMapACES(c * 1.46);\n";
+  } else if (mode == kGt) {
+    // Uchimura's curve already maps L = 0.18 -> ~0.179 directly.
+    s += "  float3 tm = ToneMapGT(c);\n";
   } else {
     // 0.82 / 1.43 make L = 0.18 come out as 0.18 for the base and the Punchy look (the latter's power darkens mid-tones).
     s += mode == kAgxPunchy ? "  float3 tm = ToneMapAgX(c * 1.43, true);\n" : "  float3 tm = ToneMapAgX(c * 0.82, false);\n";

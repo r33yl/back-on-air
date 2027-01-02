@@ -61,6 +61,8 @@ void TestParseMode() {
   Check(tonemap::ParseMode("") == tonemap::kGame, "empty -> game");
   Check(tonemap::ParseMode("game") == tonemap::kGame, "game -> game");
   Check(tonemap::ParseMode("ACES") == tonemap::kAces, "ACES -> aces");
+  Check(tonemap::ParseMode("gt") == tonemap::kGt, "gt -> gt");
+  Check(tonemap::ParseMode("Uchimura") == tonemap::kGt, "Uchimura -> gt");
   Check(tonemap::ParseMode("agx") == tonemap::kAgx, "agx -> agx");
   Check(tonemap::ParseMode("agx_punchy") == tonemap::kAgxPunchy, "agx_punchy -> agx_punchy");
   Check(tonemap::ParseMode("neutral") == tonemap::kGame, "removed mode -> game");
@@ -96,6 +98,9 @@ void TestFilmicLayoutAndSource() {
   const std::string src_agx = tonemap::Source(lay, tonemap::kAgx, false);
   Check(src_agx.find("ToneMapAgX(") != std::string::npos, "calls AgX");
   Check(src_agx.find("VPOS") == std::string::npos, "no VPOS when deband off");
+
+  const std::string src_gt = tonemap::Source(lay, tonemap::kGt, true);
+  Check(src_gt.find("ToneMapGT(c)") != std::string::npos, "calls GT");
 }
 
 void TestReinhardAndEncodedDetection() {

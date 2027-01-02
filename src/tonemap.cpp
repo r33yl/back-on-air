@@ -244,7 +244,7 @@ bool Apply(const char* key, const char* value) {
 }
 
 MenuRegistrar g_row(MenuChoiceRow("tonemap", "TONE MAPPING", MENU_PAGE_GRAPHICS, MENU_LIVE, "game",
-                                  {{"game", "GAME"}, {"aces", "ACES FILMIC"}, {"agx", "AGX"}, {"agx_punchy", "AGX PUNCHY"}}, Apply));
+                                  {{"game", "GAME"}, {"gt", "GT"}, {"aces", "ACES FILMIC"}, {"agx", "AGX"}, {"agx_punchy", "AGX PUNCHY"}}, Apply));
 
 }  // namespace
 
