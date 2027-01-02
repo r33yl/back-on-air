@@ -195,9 +195,9 @@ inline void ApplyWhiteBalance(float& r, float& g, float& b, float temp, float ti
   if (std::fabs(temp) < 1e-5f && std::fabs(tint) < 1e-5f) return;
   // Luma-preserving white balance shift: negative temp cools (reduces yellow), positive warms.
   const float luma_before = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-  const float wr = 1.0f + temp * 0.22f + tint * 0.10f;
-  const float wg = 1.0f - tint * 0.16f;
-  const float wb = 1.0f - temp * 0.22f + tint * 0.10f;
+  const float wr = 1.0f + temp * 0.26f + tint * 0.04f;
+  const float wg = 1.0f - tint * 0.064f;
+  const float wb = 1.0f - temp * 0.26f + tint * 0.04f;
   r *= wr;
   g *= wg;
   b *= wb;
@@ -225,7 +225,7 @@ inline Params PresetParams(int preset) {
       p.saturation = 105;
       p.vibrance = 10;
       p.temperature = 10;
-      p.tint = -5;
+      p.tint = -10;
       break;
     case kCinematic:
       p.contrast = 110;

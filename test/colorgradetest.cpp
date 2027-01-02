@@ -20,7 +20,7 @@ int main() {
 
   const Params vp = PresetParams(kVivid);
   assert(vp.exposure == 20 && vp.contrast == 100 && vp.highlights == 5 && vp.shadows == 0 && vp.gamma == 95 &&
-         vp.saturation == 105 && vp.vibrance == 10 && vp.temperature == 10 && vp.tint == -5);
+         vp.saturation == 105 && vp.vibrance == 10 && vp.temperature == 10 && vp.tint == -10);
 
   // 2. Neutral preset produces exact 1024x32 identity strip (row y = G, col z*32 + x = B slice, R).
   Params p;
